@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -17,13 +18,19 @@ const hushLoginPath = "/home/lumiqo/.hushlogin"
 type installedComponents map[string]bool
 
 func installOptional(repo string, stdin io.Reader, stderr io.Writer) (reconcileReport, error) {
-	if repo != distributionRepo {
+	if repo != distributionRepo && repo != "docker" {
 		return reconcileReport{}, fmt.Errorf("unsupported optional repository %q", repo)
 	}
 	if os.Geteuid() != 0 {
 		return reconcileReport{}, errors.New("install requires root")
 	}
-	return reconcile(true, false, repo, stdin, stderr)
+	if repo == "docker" {
+		return withComponentHistory(componentHistoryPath, func(history installedComponents, save func() error) (reconcileReport, error) {
+			components := []component{inspectDocker(true, stdin, stderr)}
+			return applyComponents(planComponents(components, history, false), components, history, save)
+		})
+	}
+	return reconcile(true, false, false, repo, stdin, stderr)
 }
 
 type component struct {
@@ -35,6 +42,7 @@ type component struct {
 	install                       func() error
 	action                        string
 	distribution                  *distributionReport
+	docker                        *dockerReport
 }
 
 type componentDifference struct {
@@ -48,6 +56,7 @@ type componentDifference struct {
 	CurrentVersion      string              `json:"current_version,omitempty"`
 	TargetVersion       string              `json:"target_version,omitempty"`
 	Distribution        *distributionReport `json:"distribution,omitempty"`
+	Docker              *dockerReport       `json:"docker,omitempty"`
 }
 
 type reconcileReport struct {
@@ -56,7 +65,7 @@ type reconcileReport struct {
 	Applied    []string              `json:"applied"`
 }
 
-func reconcile(apply, restore bool, repo string, stdin io.Reader, stderr io.Writer) (reconcileReport, error) {
+func reconcile(apply, restore, environmentOnly bool, repo string, stdin io.Reader, stderr io.Writer) (reconcileReport, error) {
 	run := func(history installedComponents, save func() error) (reconcileReport, error) {
 		aptMissing := missingPackages()
 		aptReady := len(aptMissing) == 0 && githubCLIReady()
@@ -85,19 +94,24 @@ func reconcile(apply, restore bool, repo string, stdin io.Reader, stderr io.Writ
 				cmd.Stderr = stderr
 				return cmd.Run()
 			}},
-			{name: "environment", policy: "recommended", present: envErr == nil || envReady, ready: envReady, install: func() error {
+			{name: "environment", policy: "recommended", present: envErr == nil || envReady, ready: envReady, action: environmentAction(envReady), install: func() error {
 				return provisionEnvironment(stderr)
 			}},
 		}
-		c, err := inspectDistribution(repo == distributionRepo, apply)
-		if err != nil {
-			if !apply {
-				return reconcileReport{}, err
+		// Provision Docker and group membership before distribution installation
+		// can start the user manager and Worker for the first time.
+		components = append(components, inspectDocker(false, stdin, stderr))
+		if !environmentOnly {
+			c, err := inspectDistribution(repo == distributionRepo, apply)
+			if err != nil {
+				if !apply {
+					return reconcileReport{}, err
+				}
+				c.selected = true
+				c.install = func() error { return err }
 			}
-			c.selected = true
-			c.install = func() error { return err }
+			components = append(components, c)
 		}
-		components = append(components, c)
 		report := planComponents(components, history, restore)
 		if !apply {
 			return report, nil
@@ -132,7 +146,7 @@ func planComponents(components []component, history installedComponents, restore
 		report.Components = append(report.Components, componentDifference{
 			Name: c.name, Policy: c.policy, Present: c.present, Ready: c.ready,
 			PreviouslyInstalled: history[c.name], Action: action, MissingPackages: c.missingPackages,
-			CurrentVersion: c.currentVersion, TargetVersion: c.targetVersion, Distribution: c.distribution,
+			CurrentVersion: c.currentVersion, TargetVersion: c.targetVersion, Distribution: c.distribution, Docker: c.docker,
 		})
 	}
 	return report
@@ -141,6 +155,8 @@ func planComponents(components []component, history installedComponents, restore
 func applyComponents(report reconcileReport, components []component, history installedComponents, save func() error) (reconcileReport, error) {
 	for i, c := range components {
 		switch report.Components[i].Action {
+		case "blocked":
+			return report, fmt.Errorf("reconcile %s: %s", c.name, strings.Join(c.docker.Conflicts, "; "))
 		case "install", "repair", "update", "recover":
 			if err := c.install(); err != nil {
 				return report, fmt.Errorf("reconcile %s: %w", c.name, err)
@@ -227,4 +243,12 @@ func writeInstalledComponents(path string, history installedComponents) error {
 		return err
 	}
 	return dir.Sync()
+}
+
+// Healthy environments still check for newly eligible runtime releases on apply.
+func environmentAction(ready bool) string {
+	if ready {
+		return "update"
+	}
+	return ""
 }

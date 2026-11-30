@@ -27,15 +27,18 @@ var analysisProject string
 //go:embed analysis/uv.lock
 var analysisLock string
 
+//go:embed runtime-version.jq
+var runtimeVersionSelector string
+
 // The component history lock serializes provisioning and publication.
 func environmentRevision() string {
-	revision := sha256.Sum256([]byte(environmentInstaller + analysisProject + analysisLock + analysisSmoke + strings.Join(packages, "\n")))
+	revision := sha256.Sum256([]byte(environmentInstaller + runtimeVersionSelector + analysisProject + analysisLock + analysisSmoke + strings.Join(packages, "\n")))
 	return fmt.Sprintf("%x", revision[:12])
 }
 
 func managedEnvironmentReady() bool {
 	target, err := os.Readlink(environmentRoot + "/current")
-	if err != nil || target != "versions/"+environmentRevision() {
+	if err != nil || !strings.HasPrefix(target, "versions/"+environmentRevision()+"-") || filepath.Dir(target) != "versions" {
 		return false
 	}
 	if _, err := os.Stat(environmentRoot + "/current/.complete"); err != nil {
@@ -47,7 +50,7 @@ func managedEnvironmentReady() bool {
 			return false
 		}
 	}
-	for _, name := range []string{"uv", "mise", "duckdb", "node", "npm", "npx", "python-analysis", "fd", "bat"} {
+	for _, name := range []string{"uv", "mise", "duckdb", "node", "npm", "npx", "go", "gofmt", "python-analysis", "fd", "bat"} {
 		if _, err := os.Lstat(filepath.Join("/usr/local/bin", name)); err != nil {
 			return false
 		}
@@ -66,7 +69,7 @@ func provisionEnvironment(stderr io.Writer) error {
 		return err
 	}
 	defer os.RemoveAll(inputs)
-	for name, contents := range map[string]string{"pyproject.toml": analysisProject, "uv.lock": analysisLock} {
+	for name, contents := range map[string]string{"pyproject.toml": analysisProject, "uv.lock": analysisLock, "runtime-version.jq": runtimeVersionSelector} {
 		if err := os.WriteFile(filepath.Join(inputs, name), []byte(contents), 0600); err != nil {
 			return err
 		}
@@ -107,6 +110,14 @@ func environmentHealth() map[string]any {
 			continue
 		}
 		versions[name] = strings.TrimSpace(string(output))
+	}
+	if output, err := check("go", "version"); err != nil {
+		ready = false
+	} else {
+		versions["go"] = strings.TrimSpace(string(output))
+	}
+	if _, err := check("gofmt"); err != nil {
+		ready = false
 	}
 	if ready {
 		_, err := check("python-analysis", "-I", "-B", "-c", analysisSmoke)

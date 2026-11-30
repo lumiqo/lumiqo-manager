@@ -25,10 +25,12 @@ const usage = `Usage: lumiqo-manager <command> [options]
   tools list [--json]    Report which supported tools are installed
   setup [--plan|--apply]        Check prerequisites, optionally install missing apt packages
   install lumiqot-linux  Install the optional Lumiqot distribution
+  install docker         Install or explicitly update Docker Engine, Compose and Buildx
   rollback               Activate the retained previous package
   reconcile --plan       Report environment differences as JSON
-  reconcile --apply [--restore]
+  reconcile --apply [--restore] [--environment-only]
                          Repair the environment and update installed components
+                         --environment-only skips the Lumiqot distribution
   auth                   Report sign-in state for supported CLI tools
   auth --login TOOL      Start interactive sign-in (gh, ntn, gcloud, codex)
   services               Report desired state, runtime status and health
@@ -189,7 +191,7 @@ func setupHostAPT(apply bool, stdin io.Reader, stderr io.Writer, extra ...string
 
 func installedTools() map[string]bool {
 	tools := map[string]bool{}
-	for _, name := range []string{"git", "gh", "ntn", "gcloud", "codex", "mise", "uv", "docker", "node", "npm", "duckdb", "python-analysis"} {
+	for _, name := range []string{"git", "gh", "ntn", "gcloud", "codex", "mise", "uv", "docker", "node", "npm", "go", "gofmt", "duckdb", "python-analysis"} {
 		tools[name] = installed(name)
 	}
 	return tools
@@ -230,7 +232,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		flags.Bool("json", false, "emit JSON (default)")
 	}
 	var login, archiveVersion, archiveHash string
-	var apply, plan, restore bool
+	var apply, plan, restore, environmentOnly bool
 	switch command {
 	case "status", "services", "doctor", "tools":
 	case "setup":
@@ -240,13 +242,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		flags.BoolVar(&plan, "plan", false, "report differences without changing the environment")
 		flags.BoolVar(&apply, "apply", false, "apply differences")
 		flags.BoolVar(&restore, "restore", false, "also reinstall previously installed recommended components")
+		flags.BoolVar(&environmentOnly, "environment-only", false, "skip the Lumiqot distribution")
 	case "auth":
 		flags.StringVar(&login, "login", "", "start interactive sign-in for TOOL")
 	case "install":
 		flags.StringVar(&archiveVersion, "archive-version", "", "install a local archive from stdin with this version")
 		flags.StringVar(&archiveHash, "archive-sha256", "", "expected SHA-256 of the local archive")
 		flags.Usage = func() {
-			fmt.Fprintln(stderr, "Usage: lumiqo-manager install [--archive-version VERSION --archive-sha256 HASH] lumiqot-linux")
+			fmt.Fprintln(stderr, "Usage: lumiqo-manager install docker | install [--archive-version VERSION --archive-sha256 HASH] lumiqot-linux")
 		}
 	case "version", "rollback":
 	default:
@@ -260,7 +263,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	}
 	if command == "install" {
 		if flags.NArg() != 1 {
-			return errors.New("expected install lumiqot-linux")
+			return errors.New("expected install docker or install lumiqot-linux")
 		}
 		if archiveVersion != "" || archiveHash != "" {
 			if flags.Arg(0) != distributionRepo {
@@ -310,7 +313,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		if plan == apply || (restore && !apply) {
 			return errors.New("specify exactly one of --plan and --apply; --restore requires --apply")
 		}
-		report, err := reconcile(apply, restore, "", stdin, stderr)
+		report, err := reconcile(apply, restore, environmentOnly, "", stdin, stderr)
 		if err != nil {
 			return err
 		}

@@ -38,6 +38,74 @@ Manager installs Google Cloud CLI (`gcloud`) from Google's signed
 `setup --apply` or `reconcile --apply` refreshes the package index and
 installs the latest available `google-cloud-cli` package.
 
+Manager installs Node.js and Go through mise. Node.js stays on major `24`,
+and Go stays on major `1` (including newer `1.x` minor releases). Every
+`reconcile --apply` checks for the newest stable release
+within each major that was published at least seven days ago. Prereleases
+and versions without a valid publication date are excluded. The major pins
+and waiting period are defined in `install-environment.sh`.
+
+`reconcile --plan` reports a runtime update check as `environment: update`
+when the environment is healthy; it does not resolve versions over the network.
+Apply reuses a healthy payload when the resolved versions are unchanged.
+Otherwise it builds and validates a new environment before switching `current`.
+Failed resolution or provisioning preserves the previous environment.
+The environment exposes `node`, `npm`, `npx`, `go`, and `gofmt` in
+`/usr/local/bin`, preserving any existing commands at those paths.
+
+`reconcile --plan --environment-only` and `reconcile --apply --environment-only`
+inspect or provision host components, including Docker, without inspecting or
+updating the Lumiqot distribution. Test deployment uses this mode before installing
+its local archive so a published release cannot replace the test package.
+
+## Docker Engine
+
+Docker is a required environment component on Ubuntu 24.04 (amd64 or arm64).
+Normal reconciliation installs it when absent, including after removal:
+
+```sh
+lumiqo-manager reconcile --plan
+sudo lumiqo-manager reconcile --apply
+```
+
+Manager uses Docker's signed stable APT repository at
+`https://download.docker.com/linux/ubuntu`, with a dedicated keyring and
+`Signed-By`. It installs `docker-ce`, `docker-ce-cli`, `containerd.io`,
+`docker-buildx-plugin`, and `docker-compose-plugin`, enables the system Docker
+service, and adds `lumiqo` to the `docker` group. Reconciliation provisions Docker
+before installing or starting the distribution, so the first user manager and
+Worker start can inherit that membership. This group grants root-equivalent
+access. Existing login sessions and user services need to be restarted to pick up
+new group membership; Manager does not interrupt them automatically.
+
+Normal `reconcile --apply` installs missing Docker components and repairs its repository,
+service and user access while preserving installed package versions. To explicitly
+upgrade to the latest stable packages, run `sudo lumiqo-manager install docker`
+again. Updating and package reinstallation during repair may restart Docker and
+affect running containers. Removing Docker packages causes the next reconciliation
+to reinstall them. APT updates
+outside Manager follow the host's own package update policy.
+
+Windows having Docker Desktop installed does not block installation. Manager checks
+only this Ubuntu distribution for Desktop-injected executables, sockets and mounts.
+Desktop integration, Docker Snap, Ubuntu's Docker packages, unmanaged Docker
+executables, and conflicting `containerd`/`runc` packages are reported as `blocked`
+with reasons in the Docker component's JSON. Manager does not remove them or switch
+Docker contexts. Disable Desktop integration for this distribution, or migrate the
+existing installation, before retrying. Existing Docker APT definitions in other
+source files must be consolidated into `/etc/apt/sources.list.d/docker.sources`
+to avoid conflicting signing-key settings.
+
+Health checks use `/usr/bin/docker`, the local Unix socket and a clean client
+environment as `lumiqo`; inherited `DOCKER_HOST`, contexts, and user plugins cannot
+make a remote daemon satisfy these checks. Checks cover daemon access, systemd,
+Compose and Buildx without pulling images. For an optional initial container test:
+
+```sh
+sudo -u lumiqo env -u DOCKER_HOST -u DOCKER_CONTEXT /usr/bin/docker \
+  --host unix:///var/run/docker.sock run --rm hello-world
+```
+
 ## Package installation and recovery
 
 The root-owned layout keeps release files immutable to the service account:

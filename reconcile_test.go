@@ -125,7 +125,7 @@ func TestReconcilePlanCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var report reconcileReport
-	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || len(report.Components) != 5 || len(report.Applied) != 0 {
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || len(report.Components) != 6 || len(report.Applied) != 0 {
 		t.Fatalf("unexpected plan %q, err = %v", stdout.String(), err)
 	}
 	if diff := report.Components[1]; diff.Name != "gcloud" || diff.Policy != "required" || diff.Action != "install" {
@@ -134,9 +134,41 @@ func TestReconcilePlanCLI(t *testing.T) {
 	if diff := report.Components[2]; diff.Name != "hushlogin" || diff.Policy != "required" {
 		t.Fatalf("unexpected login configuration in plan: %+v", diff)
 	}
+	// applyComponents follows plan order: Docker must be provisioned before
+	// distribution installation starts the user manager and Worker.
+	if report.Components[4].Name != "docker" || report.Components[5].Name != "distribution" {
+		t.Fatalf("Docker must precede distribution installation: %+v", report.Components)
+	}
 	for _, args := range [][]string{{}, {"--plan", "--apply"}, {"--plan", "--restore"}, {"--restore"}} {
 		if err := run(append([]string{"reconcile"}, args...), nil, io.Discard, io.Discard); err == nil {
 			t.Errorf("accepted invalid options %v", args)
 		}
+	}
+}
+
+func TestReconcileEnvironmentOnlyPlanCLI(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	var stdout bytes.Buffer
+	if err := run([]string{"reconcile", "--plan", "--environment-only"}, nil, &stdout, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	var report reconcileReport
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || len(report.Components) != 5 {
+		t.Fatalf("unexpected environment plan %q, err = %v", stdout.String(), err)
+	}
+	foundDocker := false
+	for _, diff := range report.Components {
+		if diff.Name == distributionRepo || diff.Distribution != nil {
+			t.Fatalf("environment-only plan includes distribution: %+v", diff)
+		}
+		if diff.Name == "docker" {
+			foundDocker = true
+			if diff.Policy != "required" || diff.Action == "skip_optional" {
+				t.Fatalf("Docker is not installed by default: %+v", diff)
+			}
+		}
+	}
+	if !foundDocker {
+		t.Fatal("Docker missing from environment plan")
 	}
 }
