@@ -16,7 +16,8 @@ import (
 
 const environmentRoot = "/opt/lumiqo/environment"
 const environmentBin = environmentRoot + "/current/bin"
-const analysisSmoke = "import bs4, duckdb, matplotlib, numpy, openpyxl, pandas, polars, pyarrow, requests, scipy"
+const analysisSmoke = "import sys; assert sys.prefix != sys.base_prefix"
+const analysisDirectory = "/home/lumiqo/.local/share/lumiqot/python-analysis"
 
 //go:embed install-environment.sh
 var environmentInstaller string
@@ -27,12 +28,15 @@ var analysisProject string
 //go:embed analysis/uv.lock
 var analysisLock string
 
+//go:embed setup-analysis.sh
+var analysisSetup string
+
 //go:embed runtime-version.jq
 var runtimeVersionSelector string
 
 // The component history lock serializes provisioning and publication.
 func environmentRevision() string {
-	revision := sha256.Sum256([]byte(environmentInstaller + runtimeVersionSelector + analysisProject + analysisLock + analysisSmoke + strings.Join(packages, "\n")))
+	revision := sha256.Sum256([]byte(environmentInstaller + runtimeVersionSelector + analysisSetup + analysisProject + analysisLock + analysisSmoke + strings.Join(packages, "\n")))
 	return fmt.Sprintf("%x", revision[:12])
 }
 
@@ -55,7 +59,7 @@ func managedEnvironmentReady() bool {
 			return false
 		}
 	}
-	for _, path := range []string{"/home/lumiqo/.local/share/lumiqot/docs/ENVIRONMENT.md", "/home/lumiqo/.venvs/analysis"} {
+	for _, path := range []string{analysisDirectory + "/pyproject.toml", analysisDirectory + "/.venv/bin/python", environmentRoot + "/current/runtime-policy.json"} {
 		if _, err := os.Lstat(path); err != nil {
 			return false
 		}
@@ -69,8 +73,12 @@ func provisionEnvironment(stderr io.Writer) error {
 		return err
 	}
 	defer os.RemoveAll(inputs)
-	for name, contents := range map[string]string{"pyproject.toml": analysisProject, "uv.lock": analysisLock, "runtime-version.jq": runtimeVersionSelector} {
-		if err := os.WriteFile(filepath.Join(inputs, name), []byte(contents), 0600); err != nil {
+	// The service user reads these non-secret seed files during initial setup.
+	if err := os.Chmod(inputs, 0755); err != nil {
+		return err
+	}
+	for name, contents := range map[string]string{"pyproject.toml": analysisProject, "uv.lock": analysisLock, "runtime-version.jq": runtimeVersionSelector, "setup-analysis.sh": analysisSetup} {
+		if err := os.WriteFile(filepath.Join(inputs, name), []byte(contents), 0644); err != nil {
 			return err
 		}
 	}

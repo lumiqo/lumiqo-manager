@@ -44,6 +44,8 @@ and Go stays on major `1` (including newer `1.x` minor releases). Every
 within each major that was published at least seven days ago. Prereleases
 and versions without a valid publication date are excluded. The major pins
 and waiting period are defined in `install-environment.sh`.
+Each environment payload records these values in `runtime-policy.json`, which
+the Linux CLI uses when rendering its environment documentation.
 
 `reconcile --plan` reports a runtime update check as `environment: update`
 when the environment is healthy; it does not resolve versions over the network.
@@ -57,6 +59,56 @@ The environment exposes `node`, `npm`, `npx`, `go`, and `gofmt` in
 inspect or provision host components, including Docker, without inspecting or
 updating the Lumiqot distribution. Test deployment uses this mode before installing
 its local archive so a published release cannot replace the test package.
+
+## Shared Python workspace
+
+`python-analysis` runs the Python interpreter in the service user's persistent
+uv project at `~/.local/share/lumiqot/python-analysis/.venv`. Manager seeds
+`pyproject.toml`, `uv.lock`, and `.python-version` once from `analysis/` and
+creates the venv as `lumiqo`. Its Python installation and packages live in the
+user's data directories, outside `/opt/lumiqo/environment/versions`.
+
+For a Python library requested without a particular project context:
+
+```sh
+uv add --project ~/.local/share/lumiqot/python-analysis PACKAGE
+python-analysis script.py
+```
+
+Project-specific libraries belong to that project's environment. Standalone
+Python CLI applications normally use `uv tool install TOOL` instead.
+
+The shared project's manifest, lockfile, Python pin, and packages belong to the
+user. Manager updates never replace those files or sync an existing venv.
+Users may add, update, or remove the initially supplied analysis libraries.
+Readiness checks only require a working isolated interpreter, not the initial
+package set. If the venv is missing, setup restores it with the user's current
+lockfile and Python pin. Invalid user configuration is reported rather than
+replaced with Manager defaults.
+
+Update a library with `uv lock --project ~/.local/share/lumiqot/python-analysis
+--upgrade-package PACKAGE`, then `uv sync --project
+~/.local/share/lumiqot/python-analysis --locked`. To change Python, adjust
+`requires-python` if necessary, pin the new version with `uv python pin
+--project ~/.local/share/lumiqot/python-analysis VERSION`, and sync. Neither
+this interpreter nor its libraries follow Manager's automatic runtime updates.
+
+The Linux distribution renders `ENVIRONMENT.md`; Manager supplies runtime
+policy metadata and installs tools, without generating user documentation.
+
+## Automatic update timing
+
+When installed and enabled, the bundled Updater timer runs daily with up to
+30 minutes of randomized delay and catches up missed runs after the host/WSL
+starts. Local systemd timer overrides may change that schedule. It updates
+Manager when needed and runs `reconcile --apply` even when Manager itself
+did not change. Worker can remain disabled. Inspect the active timer with
+`systemctl status lumiqo-updater.timer`.
+
+This updates Manager's shared Node.js/Go according to their major pins and
+seven-day release age. uv, mise, and DuckDB remain at recipe-pinned versions
+until the recipe changes. User-selected runtimes, project dependencies, and
+the shared Python project are not upgraded by this automatic reconciliation.
 
 ## Hugging Face CLI
 

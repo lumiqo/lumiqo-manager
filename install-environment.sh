@@ -17,6 +17,7 @@ go_major=1
 minimum_release_age_days=7
 minimum_release_age="${minimum_release_age_days}d"
 python_version=3.13.18
+analysis_project=/home/lumiqo/.local/share/lumiqot/python-analysis
 
 case "$arch" in
     amd64)
@@ -68,8 +69,7 @@ check_managed_tools() (
     runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 npx --version &&
     runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 go version &&
     runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 gofmt </dev/null &&
-    runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 duckdb -csv -c 'SELECT 1' &&
-    runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 python-analysis -I -B -c "$analysis_smoke"
+    runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 duckdb -csv -c 'SELECT 1'
 )
 
 # Resolve in a clean, temporary home on every apply, including a healthy environment.
@@ -119,7 +119,6 @@ if [[ -z "$release" ]]; then
     mkdir -p "$release/bin"
     export MISE_DATA_DIR="$release/mise"
     export MISE_NODE_VERIFY=true
-    export UV_PYTHON_INSTALL_DIR="$release/python"
     export UV_CACHE_DIR="$staging/uv-cache"
     export UV_LINK_MODE=copy
     export UV_NO_PROGRESS=1
@@ -148,9 +147,7 @@ if [[ -z "$release" ]]; then
         chmod 0755 "$release/bin/$name"
     done
 
-    UV_PROJECT_ENVIRONMENT="$release/analysis" "$release/bin/uv" sync \
-        --project "$inputs" --locked --managed-python --python "$python_version" --no-build
-    printf '#!/bin/sh\nexec "%s/analysis/bin/python" "$@"\n' "$release" > "$release/bin/python-analysis"
+    printf '#!/bin/sh\nexec "%s/.venv/bin/python" "$@"\n' "$analysis_project" > "$release/bin/python-analysis"
     chmod 0755 "$release/bin/python-analysis"
     ln -s /usr/bin/fdfind "$release/bin/fd"
     ln -s /usr/bin/batcat "$release/bin/bat"
@@ -164,25 +161,15 @@ for name in git curl wget cc rg fd bat tree jq yq shellcheck file unzip 7z zstd 
 done
 check_managed_tools
 
-{
-    printf '# Lumiqot CLI environment\n\n'
-    printf 'Managed command path\n\n    %s/current/bin\n\n' "$root"
-    cat <<'MARKDOWN'
-Use `python-analysis` or `~/.venvs/analysis/bin/python` for the shared read-only analysis environment.
-Use `uv` to manage project dependencies. Ubuntu manages the system `python3`.
+runuser -u lumiqo -- env -i HOME=/home/lumiqo PATH="$PATH" LANG=C.UTF-8 \
+    /bin/bash "$inputs/setup-analysis.sh" "$release/bin/uv" "$inputs" "$analysis_project" "$python_version"
+runuser -u lumiqo -- env -i HOME=/home/lumiqo PATH="$PATH" LANG=C.UTF-8 \
+    "$release/bin/python-analysis" -I -B -c "$analysis_smoke"
 
-Ubuntu provides `convert` (ImageMagick 6) and `yq` (the jq-based implementation).
-The Manager provides aliases for `fd` and `bat`.
-
-MARKDOWN
-    printf '## Managed versions\n\n'
-    printf -- '- uv %s\n- mise %s\n- Node.js %s\n- Go %s\n- DuckDB CLI %s\n- Analysis Python %s\n' \
-        "$uv_version" "$mise_version" "$node_version" "$go_version" "$duckdb_version" "$python_version"
-    printf '\n## apt packages\n\n```text\n'
-    dpkg-query -W -f='${binary:Package} ${Version}\n' "$@"
-    printf '```\n'
-} > "$staging/ENVIRONMENT.md"
-mv -f "$staging/ENVIRONMENT.md" "$release/ENVIRONMENT.md"
+jq -n --argjson node "$node_major" --argjson go "$go_major" \
+    --argjson age "$minimum_release_age_days" \
+    '{nodeMajor: $node, goMajor: $go, minimumReleaseAgeDays: $age}' > "$staging/runtime-policy.json"
+mv -f "$staging/runtime-policy.json" "$release/runtime-policy.json"
 cp "$staging/runtime-versions" "$release/.runtime-versions"
 printf '%s\n' "$revision" > "$release/.manager-revision"
 touch "$release/.complete"
@@ -197,14 +184,3 @@ for name in uv mise duckdb node npm npx go gofmt python-analysis fd bat; do
         ln -sT "$root/current/bin/$name" "$destination"
     fi
 done
-runuser -u lumiqo -- /bin/sh -eu -s -- "$root" <<'SH'
-    docs_dir=/home/lumiqo/.local/share/lumiqot/docs
-    mkdir -p "$docs_dir" /home/lumiqo/.venvs
-    link_if_missing() {
-        if [ ! -e "$2" ] && [ ! -L "$2" ]; then
-            ln -sT "$1" "$2"
-        fi
-    }
-    link_if_missing "$1/current/ENVIRONMENT.md" "$docs_dir/ENVIRONMENT.md"
-    link_if_missing "$1/current/analysis" /home/lumiqo/.venvs/analysis
-SH
