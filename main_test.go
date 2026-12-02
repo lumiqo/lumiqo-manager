@@ -26,7 +26,7 @@ func TestToolsListJSON(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &tools); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"codex", "gh", "git", "ntn", "gcloud", "mise", "uv", "docker", "go", "gofmt"} {
+	for _, name := range []string{"codex", "gh", "git", "ntn", "gcloud", "mise", "uv", "docker", "hf", "go", "gofmt"} {
 		if installed, reported := tools[name]; !reported || installed {
 			t.Errorf("expected %s to be reported as missing, got %v", name, tools)
 		}

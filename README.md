@@ -58,6 +58,34 @@ inspect or provision host components, including Docker, without inspecting or
 updating the Lumiqot distribution. Test deployment uses this mode before installing
 its local archive so a published release cannot replace the test package.
 
+## Hugging Face CLI
+
+Hugging Face CLI (`hf`) is a required component. `reconcile --apply` installs
+it when absent and restores it after removal, independently of the recommended
+analysis environment. `tools list` includes `hf`.
+
+Manager downloads checksum-pinned uv and uses managed Python 3.13.18 to build
+a dedicated venv from `hf/pyproject.toml` and `hf/uv.lock`. The lock fixes
+`huggingface-hub` and its dependencies for Linux amd64 and arm64. Updating the
+recipe or lock causes the next reconciliation to build and validate a new
+payload before atomically switching `/opt/lumiqo/hf/current`; a failed build
+preserves the previous payload. Normal reconciliation reuses a healthy payload
+with the current recipe rather than fetching new PyPI versions.
+
+`/usr/local/bin/hf` points to `/opt/lumiqo/hf/current/bin/hf`. The wrapper runs
+the dedicated venv's Python, so no activation is needed:
+
+```sh
+hf auth login
+hf download gpt2 config.json
+```
+
+The Python runtime and venv live under `/opt/lumiqo/hf/versions/`, separately
+from analysis dependencies. Credentials and model caches use the invoking
+user's normal Hugging Face configuration and remain outside this managed
+payload. Manager does not log in automatically. An existing unmanaged
+`/usr/local/bin/hf` is reported as a conflict and is not overwritten.
+
 ## Docker Engine
 
 Docker is a required environment component on Ubuntu 24.04 (amd64 or arm64).

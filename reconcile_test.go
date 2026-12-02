@@ -125,7 +125,7 @@ func TestReconcilePlanCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var report reconcileReport
-	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || len(report.Components) != 6 || len(report.Applied) != 0 {
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || len(report.Components) != 7 || len(report.Applied) != 0 {
 		t.Fatalf("unexpected plan %q, err = %v", stdout.String(), err)
 	}
 	if diff := report.Components[1]; diff.Name != "gcloud" || diff.Policy != "required" || diff.Action != "install" {
@@ -134,9 +134,12 @@ func TestReconcilePlanCLI(t *testing.T) {
 	if diff := report.Components[2]; diff.Name != "hushlogin" || diff.Policy != "required" {
 		t.Fatalf("unexpected login configuration in plan: %+v", diff)
 	}
+	if diff := report.Components[5]; diff.Name != "hf" || diff.Policy != "required" {
+		t.Fatalf("Hugging Face CLI must be required: %+v", diff)
+	}
 	// applyComponents follows plan order: Docker must be provisioned before
 	// distribution installation starts the user manager and Worker.
-	if report.Components[4].Name != "docker" || report.Components[5].Name != "distribution" {
+	if report.Components[4].Name != "docker" || report.Components[5].Name != "hf" || report.Components[6].Name != "distribution" {
 		t.Fatalf("Docker must precede distribution installation: %+v", report.Components)
 	}
 	for _, args := range [][]string{{}, {"--plan", "--apply"}, {"--plan", "--restore"}, {"--restore"}} {
@@ -153,7 +156,7 @@ func TestReconcileEnvironmentOnlyPlanCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var report reconcileReport
-	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || len(report.Components) != 5 {
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || len(report.Components) != 6 {
 		t.Fatalf("unexpected environment plan %q, err = %v", stdout.String(), err)
 	}
 	foundDocker := false

@@ -101,6 +101,7 @@ func reconcile(apply, restore, environmentOnly bool, repo string, stdin io.Reade
 		// Provision Docker and group membership before distribution installation
 		// can start the user manager and Worker for the first time.
 		components = append(components, inspectDocker(false, stdin, stderr))
+		components = append(components, inspectHF(stderr))
 		if !environmentOnly {
 			c, err := inspectDistribution(repo == distributionRepo, apply)
 			if err != nil {
