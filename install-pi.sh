@@ -17,6 +17,19 @@ smoke() (
         "TMPDIR=$scratch" PATH=/usr/bin:/bin LANG=C.UTF-8)
     [[ $("${runner[@]}" "${clean[@]}" "$1" --version) == "$expected" ]]
     "${runner[@]}" "${clean[@]}" "$1" --help >/dev/null
+
+    entry=$(readlink -f -- "$1")
+    modules=$(dirname -- "$(dirname -- "$entry")")/node_modules
+    for package in pi-web-access pi-subagents; do
+        if ! "${runner[@]}" "${clean[@]}" "$1" install "$modules/$package" >/dev/null; then
+            echo "Could not register managed Pi package $package" >&2
+            exit 1
+        fi
+    done
+    if ! "${runner[@]}" "${clean[@]}" "$1" --check-managed-tools; then
+        echo "Managed Pi extension load or tool registration failed" >&2
+        exit 1
+    fi
 )
 
 if [[ $1 == --check ]]; then
@@ -82,8 +95,32 @@ HOME="$staging/home" PATH="$runtime_bin:/usr/bin:/bin" /usr/bin/timeout -k 10s 5
     --ignore-scripts --engine-strict --no-audit --no-fund --no-update-notifier --omit=dev --include=optional \
     --userconfig="$staging/user.npmrc" --globalconfig="$staging/global.npmrc" --registry=https://registry.npmjs.org
 
-printf '#!/bin/bash\nexec %q %q "$@"\n' \
-    "$runtime_bin/node" "$release/node_modules/.bin/pi" > "$release/bin/pi"
+cat > "$release/check-tools.mjs" <<'JS'
+import { createAgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
+
+const { session } = await createAgentSession({ sessionManager: SessionManager.inMemory() });
+try {
+    const names = new Set(session.getAllTools().map(tool => tool.name));
+    const missing = ["web_search", "fetch_content", "subagent"].filter(name => !names.has(name));
+    if (missing.length) throw new Error("Missing Pi tools: " + missing.join(", "));
+} finally {
+    session.dispose();
+}
+JS
+
+{
+    printf '#!/bin/bash\n'
+    printf 'node=%q\nrelease=%q\n' "$runtime_bin/node" "$release"
+    cat <<'WRAPPER'
+export PI_SUBAGENT_MAX_DEPTH=1
+export PI_SUBAGENT_MAX_SPAWNS_PER_SESSION=4
+export PI_SUBAGENT_MAX_SPAWNS_PER_RUN=4
+if [[ $# == 1 && $1 == --check-managed-tools ]]; then
+    exec "$node" "$release/check-tools.mjs"
+fi
+exec "$node" "$release/node_modules/.bin/pi" "$@"
+WRAPPER
+} > "$release/bin/pi"
 chmod 0755 "$release/bin/pi"
 smoke "$release/bin/pi"
 touch "$release/.complete"

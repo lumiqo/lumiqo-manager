@@ -24,6 +24,18 @@ func TestPiLockMatchesPin(t *testing.T) {
 	if piTargetVersion == "" || pkg.Version != piTargetVersion || pkg.Integrity == "" {
 		t.Fatalf("pi lock version %q does not match pin %q with integrity", pkg.Version, piTargetVersion)
 	}
+	var project struct {
+		Dependencies map[string]string
+	}
+	if err := json.Unmarshal([]byte(piProject), &project); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"pi-web-access", "pi-subagents"} {
+		pkg := lock.Packages["node_modules/"+name]
+		if pkg.Version == "" || pkg.Version != project.Dependencies[name] || pkg.Integrity == "" {
+			t.Errorf("%s is missing a matching version and integrity in the npm lock", name)
+		}
+	}
 }
 
 func TestPiReconcileLifecycle(t *testing.T) {
@@ -46,7 +58,21 @@ func TestPiReconcileLifecycle(t *testing.T) {
 		}
 	}
 	node := filepath.Join(runtimeBin, "node")
-	fakeNode := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo v24.22.3; exit; fi\nexec \"$@\"\n"
+	fakeNode := `#!/bin/sh
+set -eu
+case "$1" in
+    --version) echo v24.22.3 ;;
+    */check-tools.mjs)
+        test "$PI_SUBAGENT_MAX_DEPTH" = 1
+        test "$PI_SUBAGENT_MAX_SPAWNS_PER_SESSION" = 4
+        test "$PI_SUBAGENT_MAX_SPAWNS_PER_RUN" = 4
+        test -e "$PI_CODING_AGENT_DIR/pi-web-access"
+        test -e "$PI_CODING_AGENT_DIR/pi-subagents"
+        test ! -e "$(dirname "$1")/broken-extension"
+        ;;
+    *) exec "$@" ;;
+esac
+`
 	write(node, fakeNode)
 	npm := filepath.Join(runtimeBin, "npm")
 	validNpm := `#!/bin/sh
@@ -68,6 +94,10 @@ test "${OPENAI_API_KEY-unset}" = unset
 case "$1" in
     --version) echo "` + piTargetVersion + `" ;;
     --help) echo usage ;;
+    install)
+        mkdir -p "$PI_CODING_AGENT_DIR"
+        touch "$PI_CODING_AGENT_DIR/${2##*/}"
+        ;;
     *) exit 6 ;;
 esac
 PI
@@ -135,6 +165,8 @@ chmod +x node_modules/.bin/pi
 	write(node, fakeNode)
 	reconcile("update", true, true)
 	write(npm, strings.Replace(validNpm, "--help) echo usage", "--help) exit 9", 1))
+	reconcile("update", true, true)
+	write(npm, validNpm+"touch broken-extension\n")
 	reconcile("update", true, true)
 	if current() != old || !piSmoke(link, piTargetVersion) {
 		t.Fatal("failed update displaced the working payload")

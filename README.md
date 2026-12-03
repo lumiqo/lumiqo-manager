@@ -265,6 +265,33 @@ credential resolution. Manager preserves the invoking user's
 `~/.pi/agent/` (or `PI_CODING_AGENT_DIR`), including credentials, settings,
 sessions, and extensions, during install, update, and repair.
 
+### Managed Pi extensions
+
+Manager installs [pi-web-access](https://github.com/nicobailon/pi-web-access)
+and [pi-subagents](https://github.com/nicobailon/pi-subagents) from npm at
+the exact versions in `pi/package.json`. Both use the same npm lock and
+release as Pi so a failed extension update leaves the previous release
+selected. Reconcile uses Pi's local package registration in an isolated
+home and checks that `web_search`, `fetch_content`, and `subagent` load.
+
+The packages are installed on every managed Pi release. To enable them
+for your account, register the stable paths as the user who runs Pi:
+
+```sh
+/usr/local/bin/pi install /opt/lumiqo/pi/current/node_modules/pi-web-access
+/usr/local/bin/pi install /opt/lumiqo/pi/current/node_modules/pi-subagents
+```
+
+The paths continue to work across Manager updates. For a single session,
+pass either path to `--extension`. To skip configured extensions for a
+session, use `--no-extensions`. Web Access uses configured providers,
+including supported existing Pi logins, and offers keyless Exa MCP search.
+Manager adds no credentials or provider configuration.
+
+The managed launcher caps delegation at one child level and sets a spawn
+budget of four per run and four per session. Subagents run under the
+invoking account and use Pi's and the extension's tool and trust controls.
+
 ## Docker Engine
 
 Docker is a required environment component on Ubuntu 24.04 (amd64 or arm64).
