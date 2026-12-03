@@ -28,7 +28,7 @@ type distributionReport struct {
 	HoldRelease       string              `json:"hold_release,omitempty"`
 }
 
-func (s distributionStore) report() (distributionReport, error) {
+func (s distributionStore) report(live bool) (distributionReport, error) {
 	report := distributionReport{Integrity: "absent", LifecycleProtocol: lifecycleProtocol}
 	current, err := s.current()
 	if err != nil {
@@ -49,9 +49,11 @@ func (s distributionStore) report() (distributionReport, error) {
 	if err := verifyDistribution(s.versionDir(current), report.InstalledVersion, s.arch, false); err != nil {
 		report.Integrity, report.IntegrityError = "damaged", err.Error()
 	}
-	report.Lifecycle, _, err = s.lifecycleStatus(current)
-	if err != nil {
-		report.LifecycleError = err.Error()
+	if live {
+		report.Lifecycle, _, err = s.lifecycleStatus(current)
+		if err != nil {
+			report.LifecycleError = err.Error()
+		}
 	}
 	return report, nil
 }
@@ -59,7 +61,7 @@ func (s distributionStore) report() (distributionReport, error) {
 func inspectDistribution(selected, apply bool) (component, error) {
 	store := managedDistribution()
 	c := component{name: "distribution", policy: "optional", selected: selected}
-	report, err := store.report()
+	report, err := store.report(apply)
 	if err != nil {
 		return c, err
 	}
@@ -69,8 +71,12 @@ func inspectDistribution(selected, apply bool) (component, error) {
 		return c, nil
 	}
 
-	release, releaseErr := latestDistributionRelease(&http.Client{Timeout: 2 * time.Minute},
-		distributionLatestRelease, distributionReleaseAssets, store.arch)
+	var release distributionRelease
+	var releaseErr error
+	if apply {
+		release, releaseErr = latestDistributionRelease(&http.Client{Timeout: 2 * time.Minute},
+			distributionLatestRelease, distributionReleaseAssets, store.arch)
+	}
 	report.TargetVersion = release.tag
 	c.currentVersion, c.targetVersion = report.InstalledVersion, report.TargetVersion
 	if releaseErr != nil {
@@ -91,6 +97,9 @@ func inspectDistribution(selected, apply bool) (component, error) {
 		c.action = "update"
 	case !store.linkReady():
 		c.action = "repair"
+	case !apply:
+		// Remote release discovery and live health probes are deferred to apply.
+		c.action = "check"
 	case !lifecycleReady(life.State):
 		c.action = "repair"
 	default:

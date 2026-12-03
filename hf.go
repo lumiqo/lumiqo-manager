@@ -51,7 +51,8 @@ func hfHealth(root, link string) (string, bool) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, filepath.Join(root, "current/bin/hf"), "version")
 	cmd.Dir = scratch
-	cmd.Env = []string{"HOME=" + scratch, "PATH=/usr/bin:/bin", "LANG=C.UTF-8", "HF_HUB_DISABLE_UPDATE_CHECK=1"}
+	cmd.Env = []string{"HOME=" + scratch, "PATH=/usr/bin:/bin", "LANG=C.UTF-8", "HF_HUB_DISABLE_UPDATE_CHECK=1",
+		"HF_HUB_OFFLINE=1", "HF_HUB_DISABLE_TELEMETRY=1"}
 	output, err := cmd.Output()
 	version := strings.TrimSpace(string(output))
 	return version, err == nil && version != ""

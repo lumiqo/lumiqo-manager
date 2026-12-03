@@ -227,6 +227,7 @@ func dockerComponent(s dockerState, selected bool, stdin io.Reader, stderr io.Wr
 		if s.problem != "" {
 			c.docker.Conflicts = append(c.docker.Conflicts, s.problem)
 		}
+		c.conflicts = c.docker.Conflicts
 		c.ready = false
 		c.action = "blocked"
 	case selected && ready:

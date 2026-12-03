@@ -118,6 +118,9 @@ func environmentHealth() map[string]any {
 			continue
 		}
 		versions[name] = strings.TrimSpace(string(output))
+		if name == "node" && !strings.HasPrefix(versions[name], "v24.") {
+			ready = false
+		}
 	}
 	if output, err := check("go", "version"); err != nil {
 		ready = false

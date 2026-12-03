@@ -32,7 +32,9 @@ const usage = `Usage: lumiqo-manager <command> [options]
                          Repair the environment and update installed components
                          --environment-only skips the Lumiqot distribution
   auth                   Report sign-in state for supported CLI tools
-  auth --login TOOL      Start interactive sign-in (gh, ntn, gcloud, codex)
+  auth --login TOOL      Start interactive sign-in (gh, ntn, gcloud, codex, pi)
+  auth [--login pi] --provider PROVIDER
+                         Check or sign in to a specific pi provider
   services               Report desired state, runtime status and health
   version                Report the Manager version
 
@@ -191,7 +193,7 @@ func setupHostAPT(apply bool, stdin io.Reader, stderr io.Writer, extra ...string
 
 func installedTools() map[string]bool {
 	tools := map[string]bool{}
-	for _, name := range []string{"git", "gh", "ntn", "gcloud", "codex", "mise", "uv", "docker", "hf", "node", "npm", "go", "gofmt", "duckdb", "python-analysis"} {
+	for _, name := range []string{"git", "gh", "ntn", "gcloud", "codex", "mise", "uv", "docker", "hf", "pi", "node", "npm", "go", "gofmt", "duckdb", "python-analysis"} {
 		tools[name] = installed(name)
 	}
 	return tools
@@ -207,6 +209,7 @@ func doctor() any {
 		"missing_packages": missingPackages(),
 		"tools":            installedTools(),
 		"environment":      environmentHealth(),
+		"pi":               piStatus(),
 	}
 }
 
@@ -231,7 +234,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	case "status", "services", "doctor", "tools", "setup":
 		flags.Bool("json", false, "emit JSON (default)")
 	}
-	var login, archiveVersion, archiveHash string
+	var login, provider, archiveVersion, archiveHash string
 	var apply, plan, restore, environmentOnly bool
 	switch command {
 	case "status", "services", "doctor", "tools":
@@ -245,6 +248,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		flags.BoolVar(&environmentOnly, "environment-only", false, "skip the Lumiqot distribution")
 	case "auth":
 		flags.StringVar(&login, "login", "", "start interactive sign-in for TOOL")
+		flags.StringVar(&provider, "provider", "", "select a pi provider")
 	case "install":
 		flags.StringVar(&archiveVersion, "archive-version", "", "install a local archive from stdin with this version")
 		flags.StringVar(&archiveHash, "archive-sha256", "", "expected SHA-256 of the local archive")
@@ -288,13 +292,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	var result any
 	switch command {
 	case "status", "services":
-		distribution, err := managedDistribution().report()
+		distribution, err := managedDistribution().report(true)
 		if err != nil {
 			return err
 		}
 		result = distribution
 		if command == "status" {
-			result = map[string]any{"version": version, "system": host(), "tools": installedTools(), "distribution": distribution}
+			result = map[string]any{"version": version, "system": host(), "tools": installedTools(), "distribution": distribution, "pi": piStatus()}
 		}
 	case "doctor":
 		result = doctor()
@@ -302,7 +306,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		if err := rollbackDistribution(); err != nil {
 			return err
 		}
-		report, err := managedDistribution().report()
+		report, err := managedDistribution().report(true)
 		if err != nil {
 			return err
 		}
@@ -328,7 +332,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		}
 		result = report
 	case "auth":
+		if login == "pi" {
+			return piLogin(provider, stdin, stdout, stderr)
+		}
 		if login != "" {
+			if provider != "" {
+				return errors.New("--provider is only supported for pi")
+			}
 			for _, t := range authTools {
 				if t.name == login {
 					return interactive(stdin, stdout, stderr, t.name, t.login...)
@@ -336,7 +346,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			}
 			return fmt.Errorf("unsupported sign-in tool %q", login)
 		}
-		states := map[string]string{}
+		states := map[string]string{"pi": piAuthState(provider)}
 		for _, t := range authTools {
 			states[t.name] = authState(t)
 		}

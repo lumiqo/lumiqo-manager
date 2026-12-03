@@ -21,9 +21,10 @@ lumiqo-manager services
 The package is optional until selected. Subsequent `reconcile --apply` runs
 repair required host dependencies and update installed packages. `--restore`
 also restores previously installed recommended environment components.
-`reconcile --plan` reports package version, available release, integrity,
-lifecycle state, journaled recovery, and planned actions without writing to
-disk. Reconciliation converges a temporarily drained or stopped service to
+`reconcile --plan` reports the installed package version, integrity,
+journaled recovery, and planned actions without changing persistent state.
+Reconcile apply performs distribution release discovery and live health checks.
+Use `status` or `services` for live lifecycle state. Reconciliation converges a temporarily drained or stopped service to
 its saved preference. Run `lumiqot service enable worker` in the `lumiqo`
 user session after configuring the Worker. Automatic updates and explicit
 reconciliation work with the Worker disabled.
@@ -113,7 +114,7 @@ the shared Python project are not upgraded by this automatic reconciliation.
 ## Hugging Face CLI
 
 Hugging Face CLI (`hf`) is a required component. `reconcile --apply` installs
-it when absent and restores it after removal, independently of the recommended
+it when absent and restores it after removal, independently of the
 analysis environment. `tools list` includes `hf`.
 
 Manager downloads checksum-pinned uv and uses managed Python 3.13.18 to build
@@ -137,6 +138,54 @@ from analysis dependencies. Credentials and model caches use the invoking
 user's normal Hugging Face configuration and remain outside this managed
 payload. Manager does not log in automatically. An existing unmanaged
 `/usr/local/bin/hf` is reported as a conflict and is not overwritten.
+
+## Pi coding agent
+
+Pi is a required component. Both `reconcile --apply` and
+`reconcile --apply --environment-only` install or repair it. The managed
+`environment` is also required because it supplies Node.js 24 and npm.
+Reconciliation repairs a missing environment and checks Pi against the
+runtime selected by that apply. `tools list` includes Pi on the caller's PATH.
+`status`, `doctor`, and the reconcile plan show the managed release, pinned
+version, health, and conflicts.
+
+Manager pins `@earendil-works/pi-coding-agent` in `pi/package.json` and
+`pi/package-lock.json`. The current pin is 1.8.0, which requires Node.js
+22.19 or later. Manager builds from the committed lockfile using
+`npm ci --ignore-scripts`. The bundled CLI passes `--version` and
+`--help` without dependency install scripts. The recipe and lockfile determine
+the release revision. A healthy matching revision is reused, and a missing
+public symlink can be restored without rebuilding.
+
+Manager tests each candidate as the `lumiqo` service user in a temporary
+home and working directory. After the tests pass, Manager atomically switches
+`/opt/lumiqo/pi/current`. The public entry point is `/usr/local/bin/pi`.
+The wrapper uses the managed Node executable and preserves the caller's
+home, working directory, and arguments. Previous releases under
+`/opt/lumiqo/pi/versions/` are retained for running sessions. A failed Pi
+apply preserves the previous payload and stops the reconcile before the
+distribution update, following the required-component failure contract.
+
+An unmanaged `/usr/local/bin/pi` blocks Pi publication. Move it aside
+manually before running reconcile again. Other Pi executables can coexist.
+If a manual Pi shadows the managed one, use `/usr/local/bin/pi` explicitly
+or adjust PATH to choose which version runs.
+
+Run sign-in as the user who will use Pi:
+
+```sh
+lumiqo-manager auth --login pi --provider openai
+lumiqo-manager auth --provider openai
+```
+
+Without a provider, login opens Pi on PATH so you can enter `/login` and
+choose one. With a provider, Manager invokes upstream `pi auth login`.
+The default auth report shows `unverified` for Pi on PATH. A provider-specific
+report uses the managed Pi on PATH and checks for resolvable credentials
+without refreshing OAuth or printing credentials. `ready` describes local
+credential resolution. Manager preserves the invoking user's
+`~/.pi/agent/` (or `PI_CODING_AGENT_DIR`), including credentials, settings,
+sessions, and extensions, during install, update, and repair.
 
 ## Docker Engine
 

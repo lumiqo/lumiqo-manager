@@ -55,7 +55,7 @@ func installLocalDistribution(tag, digest string, archive io.Reader) (distributi
 		if err := store.activate(state, current, target, false); err != nil {
 			return err
 		}
-		report, err = store.report()
+		report, err = store.report(true)
 		return err
 	})
 	return report, err

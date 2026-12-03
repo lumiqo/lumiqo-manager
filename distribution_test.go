@@ -491,3 +491,20 @@ func TestStageLocalDistributionWithInstalledVersion(t *testing.T) {
 		t.Fatalf("rollback started %q, want %q", f.running, original)
 	}
 }
+
+func TestDistributionOfflineReportSkipsLiveHealth(t *testing.T) {
+	f := newFakeLifecycle(t)
+	f.mustApply(t, "v1.0.0")
+	f.calls = nil
+	report, err := f.store.report(false)
+	if err != nil || report.InstalledVersion != "v1.0.0" || report.Integrity != "verified" {
+		t.Fatalf("unexpected offline report: %+v (%v)", report, err)
+	}
+	if len(f.calls) != 0 || len(report.Lifecycle) != 0 {
+		t.Fatalf("offline report ran lifecycle checks: %v", f.calls)
+	}
+	live, err := f.store.report(true)
+	if err != nil || len(live.Lifecycle) == 0 || len(f.calls) != 1 {
+		t.Fatalf("live report did not check lifecycle: %+v, %v (%v)", live, f.calls, err)
+	}
+}

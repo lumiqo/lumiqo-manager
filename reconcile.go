@@ -39,6 +39,8 @@ type component struct {
 	currentVersion, targetVersion string
 	present, ready                bool
 	missingPackages               []string
+	conflicts, warnings           []string
+	refresh                       func() component
 	install                       func() error
 	action                        string
 	distribution                  *distributionReport
@@ -52,6 +54,8 @@ type componentDifference struct {
 	Ready               bool                `json:"ready"`
 	PreviouslyInstalled bool                `json:"previously_installed"`
 	Action              string              `json:"action"`
+	Conflicts           []string            `json:"conflicts,omitempty"`
+	Warnings            []string            `json:"warnings,omitempty"`
 	MissingPackages     []string            `json:"missing_packages,omitempty"`
 	CurrentVersion      string              `json:"current_version,omitempty"`
 	TargetVersion       string              `json:"target_version,omitempty"`
@@ -94,7 +98,7 @@ func reconcile(apply, restore, environmentOnly bool, repo string, stdin io.Reade
 				cmd.Stderr = stderr
 				return cmd.Run()
 			}},
-			{name: "environment", policy: "recommended", present: envErr == nil || envReady, ready: envReady, action: environmentAction(envReady), install: func() error {
+			{name: "environment", policy: "required", present: envErr == nil || envReady, ready: envReady, action: environmentAction(envReady), install: func() error {
 				return provisionEnvironment(stderr)
 			}},
 		}
@@ -102,6 +106,16 @@ func reconcile(apply, restore, environmentOnly bool, repo string, stdin io.Reade
 		// can start the user manager and Worker for the first time.
 		components = append(components, inspectDocker(false, stdin, stderr))
 		components = append(components, inspectHF(stderr))
+		pi := inspectPi(stderr)
+		// Check pi again against the runtime actually selected by apply.
+		pi.refresh = func() component {
+			current := inspectPi(stderr)
+			for _, warning := range current.warnings {
+				fmt.Fprintln(stderr, "pi:", warning)
+			}
+			return current
+		}
+		components = append(components, pi)
 		if !environmentOnly {
 			c, err := inspectDistribution(repo == distributionRepo, apply)
 			if err != nil {
@@ -134,6 +148,8 @@ func planComponents(components []component, history installedComponents, restore
 	for _, c := range components {
 		action := "none"
 		switch {
+		case len(c.conflicts) > 0:
+			action = "blocked"
 		case c.ready && c.action == "":
 		case c.policy == "optional" && !c.present && !c.selected:
 			action = "skip_optional"
@@ -147,7 +163,7 @@ func planComponents(components []component, history installedComponents, restore
 		report.Components = append(report.Components, componentDifference{
 			Name: c.name, Policy: c.policy, Present: c.present, Ready: c.ready,
 			PreviouslyInstalled: history[c.name], Action: action, MissingPackages: c.missingPackages,
-			CurrentVersion: c.currentVersion, TargetVersion: c.targetVersion, Distribution: c.distribution, Docker: c.docker,
+			Conflicts: c.conflicts, Warnings: c.warnings, CurrentVersion: c.currentVersion, TargetVersion: c.targetVersion, Distribution: c.distribution, Docker: c.docker,
 		})
 	}
 	return report
@@ -155,9 +171,17 @@ func planComponents(components []component, history installedComponents, restore
 
 func applyComponents(report reconcileReport, components []component, history installedComponents, save func() error) (reconcileReport, error) {
 	for i, c := range components {
+		if c.refresh != nil {
+			c = c.refresh()
+			report.Components[i] = planComponents([]component{c}, history, report.Restore).Components[0]
+		}
 		switch report.Components[i].Action {
 		case "blocked":
-			return report, fmt.Errorf("reconcile %s: %s", c.name, strings.Join(c.docker.Conflicts, "; "))
+			detail := strings.Join(c.conflicts, "; ")
+			if detail == "" {
+				detail = "blocked"
+			}
+			return report, fmt.Errorf("reconcile %s: %s", c.name, detail)
 		case "install", "repair", "update", "recover":
 			if err := c.install(); err != nil {
 				return report, fmt.Errorf("reconcile %s: %w", c.name, err)

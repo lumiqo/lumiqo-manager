@@ -1,0 +1,97 @@
+#!/bin/bash
+set -euo pipefail
+umask 022
+
+smoke() (
+    scratch=$(mktemp -d)
+    trap 'rm -rf -- "$scratch"' EXIT
+    runner=()
+    if [[ $EUID == 0 ]]; then
+        chown -- "$service_user" "$scratch"
+        runner=(/usr/sbin/runuser -u "$service_user" --)
+    fi
+    cd "$scratch"
+    clean=(/usr/bin/timeout -k 1s 15s /usr/bin/env -i "HOME=$scratch"
+        "PI_CODING_AGENT_DIR=$scratch/agent" "XDG_CONFIG_HOME=$scratch"
+        "XDG_CACHE_HOME=$scratch" "XDG_DATA_HOME=$scratch"
+        "TMPDIR=$scratch" PATH=/usr/bin:/bin LANG=C.UTF-8)
+    [[ $("${runner[@]}" "${clean[@]}" "$1" --version) == "$expected" ]]
+    "${runner[@]}" "${clean[@]}" "$1" --help >/dev/null
+)
+
+if [[ $1 == --check ]]; then
+    expected=$3
+    service_user=$4
+    smoke "$2"
+    exit
+fi
+
+root=$1
+inputs=$2
+revision=$3
+destination=$4
+runtime_bin=$5
+expected=$6
+service_user=$7
+target="$root/current/bin/pi"
+
+if [[ -e $destination || -L $destination ]]; then
+    if [[ ! -L $destination || $(readlink -- "$destination") != "$target" ]]; then
+        echo "Cannot publish pi: move the unmanaged entry at $destination aside and retry" >&2
+        exit 1
+    fi
+fi
+
+node_version=$("$runtime_bin/node" --version)
+if [[ $node_version != v24.* ]]; then
+    echo "pi requires Manager's Node.js 24 runtime" >&2
+    exit 1
+fi
+
+for dir in "$root" "$root/versions"; do
+    if [[ ! -e $dir && ! -L $dir ]]; then
+        mkdir -- "$dir"
+    fi
+    if [[ -L $dir || ! -O $dir ]] || (( (8#$(stat -c %a -- "$dir") & 8#22) != 0 )); then
+        echo "Unsafe pi payload directory: $dir" >&2
+        exit 1
+    fi
+done
+staging=$(mktemp -d "$root/.setup-XXXXXX")
+release=
+created_link=false
+cleanup() {
+    # Once current points at the release, leave it and its entry point intact.
+    if [[ -n $release && $(readlink -- "$root/current" 2>/dev/null) != "versions/${release##*/}" ]]; then
+        if [[ $created_link == true && $(readlink -- "$destination" 2>/dev/null) == "$target" ]]; then
+            rm -f -- "$destination"
+        fi
+        rm -rf -- "$release"
+    fi
+    rm -rf -- "$staging"
+}
+trap cleanup EXIT
+
+# Keep the final path stable for already running sessions and wrappers.
+release=$(mktemp -d "$root/versions/$revision-XXXXXX")
+chmod 0755 "$release"
+mkdir -p -- "$release/bin" "$staging/home"
+cp -- "$inputs/package.json" "$inputs/package-lock.json" "$release/"
+cd "$release"
+HOME="$staging/home" PATH="$runtime_bin:/usr/bin:/bin" /usr/bin/timeout -k 10s 5m "$runtime_bin/npm" ci \
+    --ignore-scripts --engine-strict --no-audit --no-fund --no-update-notifier --omit=dev --include=optional \
+    --userconfig="$staging/user.npmrc" --globalconfig="$staging/global.npmrc" --registry=https://registry.npmjs.org
+
+printf '#!/bin/bash\nexec %q %q "$@"\n' \
+    "$runtime_bin/node" "$release/node_modules/.bin/pi" > "$release/bin/pi"
+chmod 0755 "$release/bin/pi"
+smoke "$release/bin/pi"
+touch "$release/.complete"
+ln -s -- "versions/${release##*/}" "$staging/current"
+# ln without replacement is the last line of defense against a concurrent
+# unmanaged installation when creating the system entry point.
+if [[ ! -L $destination || $(readlink -- "$destination") != "$target" ]]; then
+    ln -sT -- "$target" "$destination"
+    created_link=true
+fi
+mv -Tf -- "$staging/current" "$root/current"

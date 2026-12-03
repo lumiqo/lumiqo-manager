@@ -64,7 +64,7 @@ check_managed_tools() (
         [[ -x "$release/bin/$name" ]] || return 1
     done
     "$release/bin/uv" --version && "$release/bin/mise" --version &&
-    runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 node --version &&
+    [[ $(runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 node --version) == "v$node_version" ]] &&
     runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 npm --version &&
     runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 npx --version &&
     runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 go version &&
