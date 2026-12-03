@@ -7,35 +7,32 @@ inputs=$2
 revision=$3
 arch=$4
 analysis_smoke=$5
-shift 5
 
-uv_version=0.13.9
-mise_version=2026.10.24
-duckdb_version=1.4.5
-node_major=24
-go_major=1
-minimum_release_age_days=7
-minimum_release_age="${minimum_release_age_days}d"
-python_version=3.13.18
 analysis_project=/home/lumiqo/.local/share/lumiqot/python-analysis
+versions="$inputs/versions.json"
+node_version=$(jq -er '.node.version' "$versions")
+go_version=$(jq -er '.go.version' "$versions")
+python_version=$(jq -er '.python.version' "$versions")
 
 case "$arch" in
-    amd64)
-        uv_arch=x86_64
-        mise_arch=x64
-        uv_sha=a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5
-        mise_sha=9a6c9c55f5c6372d0af70a9979fe6d742aea3793267a929e1738022143c466cc
-        duckdb_sha=ff4ef9ec59fe3e1a1f3dd1004c6218d1fd59c0533c185c968c4403fd0240d02b
-        ;;
-    arm64)
-        uv_arch=aarch64
-        mise_arch=arm64
-        uv_sha=0797542018e541a9288855df555c8077eed06f7a47d206362030480e8ecc9f3d
-        mise_sha=8c8f5d7f748bf3aef431dc50f0ad776270f36025c788aa21c74e2fabdbbd6d3e
-        duckdb_sha=c6d1c19631bb4d7a2a5dcf30586d888e167ce6fb22396060110c7a32e2bfc298
-        ;;
+    amd64) uv_arch=x86_64 ;;
+    arm64) uv_arch=aarch64 ;;
     *) echo "Unsupported environment architecture: $arch" >&2; exit 1 ;;
 esac
+
+# The previous Manager could select newer runtimes independently of its release.
+# Preserve that payload until a Manager release catches up.
+if [[ -f "$root/current/.runtime-versions" ]]; then
+    for name in node go; do
+        installed=$(sed -n "s/^$name=//p" "$root/current/.runtime-versions")
+        target=$(jq -er --arg name "$name" '.[$name].version' "$versions")
+        if [[ $installed =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $installed != "$target" ]] &&
+            [[ $(printf '%s\n' "$installed" "$target" | sort -V | tail -1) == "$installed" ]]; then
+            echo "Preserving installed $name $installed, newer than Manager lock $target" >&2
+            exit 1
+        fi
+    done
+fi
 
 release=""
 mkdir -p "$root/versions"
@@ -49,9 +46,12 @@ cleanup() {
 trap cleanup EXIT
 
 download() {
+    local url digest
+    url=$(jq -er --arg tool "$1" --arg arch "$arch" '.[$tool].assets[$arch].url | select(startswith("https://"))' "$versions")
+    digest=$(jq -er --arg tool "$1" --arg arch "$arch" '.[$tool].assets[$arch].sha256 | select(test("^[0-9a-f]{64}$"))' "$versions")
     curl --fail --silent --show-error --location --retry 2 --connect-timeout 15 --max-time 180 \
-        --output "$staging/archive" "$1"
-    printf '%s  %s\n' "$2" "$staging/archive" | sha256sum --check --status || {
+        --output "$staging/archive" "$url"
+    printf '%s  %s\n' "$digest" "$staging/archive" | sha256sum --check --status || {
         echo "SHA-256 mismatch for $1" >&2
         return 1
     }
@@ -63,47 +63,21 @@ check_managed_tools() (
     for name in uv mise node npm npx go gofmt duckdb python-analysis fd bat; do
         [[ -x "$release/bin/$name" ]] || return 1
     done
-    "$release/bin/uv" --version && "$release/bin/mise" --version &&
+    "$release/bin/uv" --version &&
+    MISE_OFFLINE=1 MISE_DISABLE_UPDATE_WARNING=1 "$release/bin/mise" --version &&
     [[ $(runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 node --version) == "v$node_version" ]] &&
     runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 npm --version &&
     runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 npx --version &&
-    runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 go version &&
+    [[ $(runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 go version) == "go version go$go_version linux/$arch" ]] &&
     runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 gofmt </dev/null &&
     runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 duckdb -csv -c 'SELECT 1'
 )
 
-# Resolve in a clean, temporary home on every apply, including a healthy environment.
 mkdir -p "$staging/home"
 export HOME="$staging/home"
-export MISE_CACHE_DIR="$staging/mise-cache"
-export MISE_DATA_DIR="$staging/mise-data"
-export MISE_MINIMUM_RELEASE_AGE="$minimum_release_age"
-cd "$staging"
-if [[ -f "$root/current/.manager-revision" ]] &&
-    [[ $(cat "$root/current/.manager-revision") == "$revision" ]] &&
-    [[ -x "$root/current/bin/mise" ]]; then
-    cp "$root/current/bin/mise" "$staging/mise"
-else
-    download "https://github.com/jdx/mise/releases/download/v$mise_version/mise-v$mise_version-linux-$mise_arch.tar.gz" "$mise_sha"
-    tar -xOzf "$staging/archive" mise/bin/mise > "$staging/mise"
-    chmod 0755 "$staging/mise"
-fi
-cutoff=$(($(date -u +%s) - minimum_release_age_days * 24 * 60 * 60))
-resolve_runtime() {
-    "$staging/mise" ls-remote "$1" "$2" --json --minimum-release-age "$minimum_release_age" > "$staging/$1.json" || return
-    # mise permits undated versions; Manager requires a known publication date.
-    jq -er --arg major "$2" --argjson cutoff "$cutoff" \
-        -f "$inputs/runtime-version.jq" "$staging/$1.json"
-}
-node_version=$(resolve_runtime node "$node_major")
-go_version=$(resolve_runtime go "$go_major")
-[[ $node_version =~ ^$node_major\.[0-9]+\.[0-9]+$ && $go_version =~ ^$go_major\.[0-9]+\.[0-9]+$ ]] || {
-    echo "Unable to resolve eligible Node.js and Go versions" >&2
-    exit 1
-}
 printf 'node=%s\ngo=%s\n' "$node_version" "$go_version" > "$staging/runtime-versions"
 
-# Reuse only a healthy payload with exactly the resolved versions and recipe.
+# Reuse only a healthy payload with exactly the locked versions and recipe.
 if [[ -f "$root/current/.complete" && -f "$root/current/.manager-revision" ]] &&
     [[ $(cat "$root/current/.manager-revision") == "$revision" ]] &&
     cmp -s "$staging/runtime-versions" "$root/current/.runtime-versions"; then
@@ -117,26 +91,28 @@ if [[ -z "$release" ]]; then
     release=$(mktemp -d "$root/versions/$revision-node$node_version-go$go_version-XXXXXX")
     chmod 0755 "$release"
     mkdir -p "$release/bin"
-    export MISE_DATA_DIR="$release/mise"
-    export MISE_NODE_VERIFY=true
     export UV_CACHE_DIR="$staging/uv-cache"
     export UV_LINK_MODE=copy
     export UV_NO_PROGRESS=1
 
     uv_target="$uv_arch-unknown-linux-gnu"
-    download "https://github.com/astral-sh/uv/releases/download/$uv_version/uv-$uv_target.tar.gz" "$uv_sha"
+    download uv
     tar -xOzf "$staging/archive" "uv-$uv_target/uv" > "$release/bin/uv"
-    cp "$staging/mise" "$release/bin/mise"
-    download "https://github.com/duckdb/duckdb/releases/download/v$duckdb_version/duckdb_cli-linux-$arch.zip" "$duckdb_sha"
+    download mise
+    tar -xOzf "$staging/archive" mise/bin/mise > "$release/bin/mise"
+    download duckdb
     unzip -p "$staging/archive" duckdb > "$release/bin/duckdb"
     chmod 0755 "$release/bin/"{uv,mise,duckdb}
 
-    # Keep mise configuration and caches independent of the user's projects.
-    cd "$staging"
-    "$release/bin/mise" install "node@$node_version" "go@$go_version"
-    node_dir=$("$release/bin/mise" where "node@$node_version")
+    # Use the exact upstream archives and verify their locked digests.
+    node_dir="$release/node"
+    mkdir -m 0755 "$node_dir"
+    download node
+    tar -xJf "$staging/archive" --strip-components=1 -C "$node_dir"
     ln -s "$node_dir/bin/node" "$release/bin/node"
-    go_dir=$("$release/bin/mise" where "go@$go_version")
+    download go
+    tar -xzf "$staging/archive" -C "$release"
+    go_dir="$release/go"
     for name in go gofmt; do
         ln -s "$go_dir/bin/$name" "$release/bin/$name"
     done
@@ -166,10 +142,7 @@ runuser -u lumiqo -- env -i HOME=/home/lumiqo PATH="$PATH" LANG=C.UTF-8 \
 runuser -u lumiqo -- env -i HOME=/home/lumiqo PATH="$PATH" LANG=C.UTF-8 \
     "$release/bin/python-analysis" -I -B -c "$analysis_smoke"
 
-jq -n --argjson node "$node_major" --argjson go "$go_major" \
-    --argjson age "$minimum_release_age_days" \
-    '{nodeMajor: $node, goMajor: $go, minimumReleaseAgeDays: $age}' > "$staging/runtime-policy.json"
-mv -f "$staging/runtime-policy.json" "$release/runtime-policy.json"
+install -m 0644 "$inputs/runtime-policy.json" "$release/runtime-policy.json"
 cp "$staging/runtime-versions" "$release/.runtime-versions"
 printf '%s\n' "$revision" > "$release/.manager-revision"
 touch "$release/.complete"

@@ -2,10 +2,10 @@ version = 1
 revision = 5
 requires-python = "==3.13.*"
 resolution-markers = [
-    "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')",
+    "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'",
 ]
 supported-markers = [
-    "(platform_machine == 'aarch64' and sys_platform == 'linux') or (platform_machine == 'x86_64' and sys_platform == 'linux')",
+    "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux'",
 ]
 required-markers = [
     "platform_machine == 'x86_64' and sys_platform == 'linux'",
@@ -139,7 +139,7 @@ dependencies = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "huggingface-hub" }]
+requires-dist = [{ name = "huggingface-hub", specifier = "==2.5.0" }]
 
 [[package]]
 name = "packaging"

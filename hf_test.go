@@ -21,7 +21,7 @@ func TestHFHealth(t *testing.T) {
 		}
 	}
 	write(filepath.Join(release, ".complete"), "")
-	write(filepath.Join(release, "bin/hf"), "#!/bin/sh\n[ \"$1\" = version ] || exit 1\n[ -z \"${PYTHONPATH:-}\" ] || exit 2\nprintf '1.0.0\\n'\n")
+	write(filepath.Join(release, "bin/hf"), "#!/bin/sh\n[ \"$*\" = \"version --json\" ] || exit 1\n[ -z \"${PYTHONPATH:-}\" ] || exit 2\nprintf '{\"version\":\""+lockedVersion("hf")+"\"}\\n'\n")
 	if err := os.Symlink("versions/"+filepath.Base(release), filepath.Join(root, "current")); err != nil {
 		t.Fatal(err)
 	}
@@ -30,14 +30,14 @@ func TestHFHealth(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PYTHONPATH", "/untrusted/project")
-	if version, ready := hfHealth(root, link); !ready || version != "1.0.0" {
+	if version, ready := hfHealth(root, link); !ready || version != lockedVersion("hf") {
 		t.Fatalf("healthy hf: version=%q ready=%v", version, ready)
 	}
 	write(filepath.Join(release, "bin/hf"), "#!/bin/sh\nexit 1\n")
 	if _, ready := hfHealth(root, link); ready {
 		t.Fatal("broken venv was accepted")
 	}
-	write(filepath.Join(release, "bin/hf"), "#!/bin/sh\nprintf '1.0.0\\n'\n")
+	write(filepath.Join(release, "bin/hf"), "#!/bin/sh\nprintf '{\"version\":\""+lockedVersion("hf")+"\"}\\n'\n")
 	if err := os.Remove(link); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,11 @@ func TestHFFailurePreservesCurrent(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			cmd := exec.Command("bash", "-s", "--", root, "hf", "test-revision", "amd64", link)
+			inputs := t.TempDir()
+			if err := os.WriteFile(filepath.Join(inputs, "versions.json"), []byte(hfVersions), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("bash", "-s", "--", root, inputs, "test-revision", "amd64", link)
 			cmd.Stdin = strings.NewReader(hfInstaller)
 			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
 			output, err := cmd.CombinedOutput()

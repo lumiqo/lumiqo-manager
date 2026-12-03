@@ -30,7 +30,7 @@ var piProject string
 //go:embed pi/package-lock.json
 var piLock string
 
-var piTargetVersion = piPackageVersion([]byte(piProject))
+var piTargetVersion = lockedVersion("pi")
 
 func piPackageVersion(data []byte) string {
 	var project struct {
@@ -43,7 +43,7 @@ func piPackageVersion(data []byte) string {
 }
 
 func piRevision() string {
-	revision := sha256.Sum256([]byte(piInstaller + piProject + piLock))
+	revision := sha256.Sum256([]byte(piInstaller + piProject + piLock + lockInputs("pi")))
 	return fmt.Sprintf("%x", revision[:12])
 }
 

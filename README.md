@@ -39,22 +39,18 @@ Manager installs Google Cloud CLI (`gcloud`) from Google's signed
 `setup --apply` or `reconcile --apply` refreshes the package index and
 installs the latest available `google-cloud-cli` package.
 
-Manager installs Node.js and Go through mise. Node.js stays on major `24`,
-and Go stays on major `1` (including newer `1.x` minor releases). Every
-`reconcile --apply` checks for the newest stable release
-within each major that was published at least seven days ago. Prereleases
-and versions without a valid publication date are excluded. The major pins
-and waiting period are defined in `install-environment.sh`.
-Each environment payload records these values in `runtime-policy.json`, which
-the Linux CLI uses when rendering its environment documentation.
-
-`reconcile --plan` reports a runtime update check as `environment: update`
-when the environment is healthy; it does not resolve versions over the network.
-Apply reuses a healthy payload when the resolved versions are unchanged.
-Otherwise it builds and validates a new environment before switching `current`.
-Failed resolution or provisioning preserves the previous environment.
+Manager installs shared Node.js and Go from their upstream archives, checking
+the hashes in `versions.lock.json`. It also provisions mise for project use.
 The environment exposes `node`, `npm`, `npx`, `go`, and `gofmt` in
-`/usr/local/bin`, preserving any existing commands at those paths.
+`/usr/local/bin`, preserving any existing commands at those paths. Payloads
+retain `runtime-policy.json` for older Lumiqot Linux documentation renderers.
+
+`reconcile --plan` uses the embedded lock and checks local health without
+resolving versions or changing the installed payload. Apply reuses a healthy
+matching payload. To update or repair it, Manager stages the locked versions,
+runs smoke checks, and then switches `current` atomically. A download or smoke
+failure preserves the previous payload. A repair or first installation can
+require network access even with a complete lock.
 
 `reconcile --plan --environment-only` and `reconcile --apply --environment-only`
 inspect or provision host components, including Docker, without inspecting or
@@ -106,10 +102,91 @@ Manager when needed and runs `reconcile --apply` even when Manager itself
 did not change. Worker can remain disabled. Inspect the active timer with
 `systemctl status lumiqo-updater.timer`.
 
-This updates Manager's shared Node.js/Go according to their major pins and
-seven-day release age. uv, mise, and DuckDB remain at recipe-pinned versions
-until the recipe changes. User-selected runtimes, project dependencies, and
-the shared Python project are not upgraded by this automatic reconciliation.
+### Policy and managed tools
+
+Edit `update-policy.json` to change selection. Schema 1 uses the stable
+channel and defaults to seven UTC days of release age. An automatic entry
+may override `minimum_age_days`, pin `major`, or set inclusive
+`minimum_version` and `maximum_version` bounds. Version numbers are compared
+as numeric triples. Day-only dates are treated as the end of the reported UTC
+day. Prereleases, GitHub drafts, yanked PyPI wheels, and deprecated npm
+versions are excluded. The npm `latest` tag also caps eligible versions.
+
+| Tool | Selection | Provenance and verification |
+| --- | --- | --- |
+| Node.js, bundled npm and npx | Stable 24.x, 7 days. Keeps Pi's existing runtime contract. | Node.js release index and official SHA-256 manifest verified against a pinned Node.js release keyring |
+| Go and gofmt | Stable 1.x, 7 days. Allows minor updates. | Go release history and official download SHA-256 metadata |
+| uv and mise | Stable, 7 days | GitHub Releases publication time and SHA-256 asset digests for both architectures |
+| DuckDB | Stable 1.x, 14 days. Major changes need explicit review. | GitHub Releases publication time and SHA-256 asset digests |
+| hf | Stable, 7 days | PyPI universal wheel upload time and hash, checked against `hf/uv.lock` |
+| Pi | Stable, 14 days. Gives CLI and RPC changes extra time before adoption. | npm publication time and tarball integrity, checked against `pi/package-lock.json` |
+| Managed Python | Fixed patch version for new analysis projects and the hf venv | The pinned uv release's managed Python catalog supplies the build, hashes and download URLs. uv checks the selected build. |
+| Docker Engine, Compose and Buildx | Manual upgrades through Manager's existing Docker command | Signed Docker APT repository. Host APT policy can still install updates. |
+
+The bootstrap lock preserves the previously adopted versions, including Pi
+1.8.0 from #7. Waiting periods govern future selections. System APT packages,
+`gh`, Google Cloud CLI and the Lumiqot Linux distribution keep their existing
+repository or release mechanisms. The shared analysis dependency lock is a seed
+for user-owned projects. User-installed tools and per-project runtimes keep
+their own versions.
+
+Use `manual` to suspend resolution or `fixed` with an exact version to pin a
+tool. For tools other than managed Python, setting a different fixed version
+requires a reviewed lock entry with upstream evidence and any corresponding
+dependency locks. For managed Python, changing its fixed patch makes the
+resolver look up the artifacts in the pinned uv catalog. The resolver refreshes
+that catalog evidence when uv changes.
+
+For an urgent security release, add an exact version and a reason or advisory
+reference under `security_exceptions.<tool>`, for example
+`"24.22.4": "CVE-… upstream advisory URL"`. The exception waives only the
+waiting period. The resolver records the reason in the adopted lock entry.
+Remove the policy exception after adoption. To change an existing major pin to
+an older major, use an explicitly reviewed recovery procedure. Automatic
+selection refuses downgrades.
+
+### Candidate verification and delivery
+
+The **Verify tool versions** workflow runs daily and can be dispatched
+manually. It reads public upstream metadata, generates a candidate in its
+checkout, uses the candidate npm and uv to synchronize dependency locks,
+installs the environment and CLIs on a disposable runner, and runs the
+resolver tests and `go test ./...`. Pi smoke covers `--version`, `--help`,
+and the local RPC `get_state` handshake with an isolated home and no model
+requests. The RPC probe follows the
+[Pi RPC contract](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/rpc.md).
+The candidate workflow uses amd64. Relevant PRs run the installation checks on
+amd64 and arm64.
+
+Successful runs with changes attach `verified-tool-versions` with a patch and
+its base commit. The workflow has read-only repository permissions and leaves
+PR creation and merging to maintainers. Apply the patch in a normal review
+branch based on that commit, or rerun against current main if the base has
+changed. Check that an equivalent PR is absent before opening another one.
+The workflow uploads no patch when there is no change or any verification
+step fails. Inspect the failed step for the tool and failure reason. If Node.js rotates
+release signers, review the upstream keyring and update its pinned commit and
+SHA-256 in the policy before retrying. Temporary
+network or rate-limit failures can be retried with a manual dispatch.
+To inspect selection locally without editing the committed lock, run:
+
+```sh
+candidate=$(mktemp -d)
+python3 scripts/update_versions.py --output "$candidate/versions.lock.json"
+diff -u versions.lock.json "$candidate/versions.lock.json"
+```
+
+After review and merge, publish a new stable `vMAJOR.MINOR.PATCH` Manager tag
+through the existing release process. A merge into main builds artifacts for
+review. The tagged release is what Updater consumes.
+
+An existing installation moves off live mise resolution when Updater installs
+the new Manager release. If its previous Manager selected a Node.js or Go
+version ahead of the embedded lock, reconcile reports the mismatch and leaves
+the existing environment in place. Publish a Manager release with an eligible
+lock at least as recent, then retry apply. The existing legacy version marker
+allows this check without querying upstream. User projects and credential
+stores stay outside the staged payloads.
 
 ## Hugging Face CLI
 
@@ -149,9 +226,10 @@ runtime selected by that apply. `tools list` includes Pi on the caller's PATH.
 `status`, `doctor`, and the reconcile plan show the managed release, pinned
 version, health, and conflicts.
 
-Manager pins `@earendil-works/pi-coding-agent` in `pi/package.json` and
-`pi/package-lock.json`. The current pin is 1.8.0, which requires Node.js
-22.19 or later. Manager builds from the committed lockfile using
+Manager synchronizes the `@earendil-works/pi-coding-agent` version in
+`versions.lock.json` with `pi/package.json` and `pi/package-lock.json`.
+Manager runs Pi with the shared Node.js 24 runtime and builds from the
+committed npm lockfile using
 `npm ci --ignore-scripts`. The bundled CLI passes `--version` and
 `--help` without dependency install scripts. The recipe and lockfile determine
 the release revision. A healthy matching revision is reused, and a missing

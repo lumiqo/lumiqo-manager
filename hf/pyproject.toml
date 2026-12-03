@@ -2,7 +2,7 @@
 name = "lumiqo-hf"
 version = "0.1.0"
 requires-python = "==3.13.*"
-dependencies = ["huggingface-hub"]
+dependencies = ["huggingface-hub==2.5.0"]
 
 [tool.uv]
 environments = ["sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64')"]

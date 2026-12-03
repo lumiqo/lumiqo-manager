@@ -7,18 +7,9 @@ inputs=$2
 revision=$3
 arch=$4
 destination=$5
-uv_version=0.13.9
-python_version=3.13.18
-
 case "$arch" in
-    amd64)
-        uv_arch=x86_64
-        uv_sha=a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5
-        ;;
-    arm64)
-        uv_arch=aarch64
-        uv_sha=0797542018e541a9288855df555c8077eed06f7a47d206362030480e8ecc9f3d
-        ;;
+    amd64) uv_arch=x86_64 ;;
+    arm64) uv_arch=aarch64 ;;
     *) echo "Unsupported Hugging Face CLI architecture: $arch" >&2; exit 1 ;;
 esac
 
@@ -29,6 +20,12 @@ if [[ -e "$destination" || -L "$destination" ]]; then
         exit 1
     fi
 fi
+
+versions="$inputs/versions.json"
+python_version=$(jq -er '.python.version' "$versions")
+expected=$(jq -er '.hf.version' "$versions")
+uv_url=$(jq -er --arg arch "$arch" '.uv.assets[$arch].url | select(startswith("https://"))' "$versions")
+uv_sha=$(jq -er --arg arch "$arch" '.uv.assets[$arch].sha256 | select(test("^[0-9a-f]{64}$"))' "$versions")
 
 mkdir -p "$root/versions"
 staging=$(mktemp -d "$root/.setup-XXXXXX")
@@ -55,7 +52,7 @@ cd "$staging"
 uv_target="$uv_arch-unknown-linux-gnu"
 curl --fail --silent --show-error --location --retry 2 --connect-timeout 15 --max-time 180 \
     --output "$staging/uv.tar.gz" \
-    "https://github.com/astral-sh/uv/releases/download/$uv_version/uv-$uv_target.tar.gz"
+    "$uv_url"
 printf '%s  %s\n' "$uv_sha" "$staging/uv.tar.gz" | sha256sum --check --status
 tar -xzf "$staging/uv.tar.gz" -C "$staging" "uv-$uv_target/uv"
 
@@ -66,10 +63,14 @@ UV_PROJECT_ENVIRONMENT="$release/venv" "$staging/uv-$uv_target/uv" sync \
 printf '#!/bin/sh\nexec "%s/venv/bin/python" -I -B "%s/venv/bin/hf" "$@"\n' \
     "$release" "$release" > "$release/bin/hf"
 chmod 0755 "$release/bin/hf"
-runuser -u lumiqo -- env -i HOME=/home/lumiqo PATH=/usr/bin:/bin LANG=C.UTF-8 \
-    HF_HUB_DISABLE_UPDATE_CHECK=1 "$release/bin/hf" version
-runuser -u lumiqo -- env -i HOME=/home/lumiqo PATH=/usr/bin:/bin LANG=C.UTF-8 \
-    HF_HUB_DISABLE_UPDATE_CHECK=1 "$release/bin/hf" --help >/dev/null
+smoke=(runuser -u lumiqo -- env -i HOME=/nonexistent PATH=/usr/bin:/bin LANG=C.UTF-8
+    HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DISABLE_UPDATE_CHECK=1 "$release/bin/hf")
+actual=$("${smoke[@]}" version --json | jq -er '.version')
+if [[ $actual != "$expected" ]]; then
+    echo "Installed hf $actual does not match Manager lock $expected" >&2
+    exit 1
+fi
+"${smoke[@]}" --help >/dev/null
 
 cp "$inputs/uv.lock" "$release/uv.lock"
 printf '%s\n' "$revision" > "$release/.manager-revision"

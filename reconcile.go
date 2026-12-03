@@ -98,7 +98,7 @@ func reconcile(apply, restore, environmentOnly bool, repo string, stdin io.Reade
 				cmd.Stderr = stderr
 				return cmd.Run()
 			}},
-			{name: "environment", policy: "required", present: envErr == nil || envReady, ready: envReady, action: environmentAction(envReady), install: func() error {
+			{name: "environment", policy: "required", present: envErr == nil || envReady, ready: envReady, install: func() error {
 				return provisionEnvironment(stderr)
 			}},
 		}
@@ -268,12 +268,4 @@ func writeInstalledComponents(path string, history installedComponents) error {
 		return err
 	}
 	return dir.Sync()
-}
-
-// Healthy environments still check for newly eligible runtime releases on apply.
-func environmentAction(ready bool) string {
-	if ready {
-		return "update"
-	}
-	return ""
 }

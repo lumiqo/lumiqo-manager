@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "channel": "stable",
+  "minimum_age_days": 7,
+  "tools": {
+    "node": {
+      "mode": "auto",
+      "source": "node",
+      "major": 24,
+      "signing_keyring": "https://raw.githubusercontent.com/nodejs/release-keys/481637f813e912c4aa3622d7964ab426c97b8e8d/gpg-only-active-keys/pubring.kbx",
+      "signing_keyring_sha256": "140f2ad5260fd62773b6243ce8e1d3009645d558f121b8262c55e383dc285932"
+    },
+    "go": {"mode": "auto", "source": "go", "major": 1},
+    "uv": {"mode": "auto", "source": "github", "package": "astral-sh/uv", "assets": {"amd64": "uv-x86_64-unknown-linux-gnu.tar.gz", "arm64": "uv-aarch64-unknown-linux-gnu.tar.gz"}},
+    "mise": {"mode": "auto", "source": "github", "package": "jdx/mise", "tag_prefix": "v", "assets": {"amd64": "mise-v{version}-linux-x64.tar.gz", "arm64": "mise-v{version}-linux-arm64.tar.gz"}},
+    "duckdb": {"mode": "auto", "source": "github", "package": "duckdb/duckdb", "tag_prefix": "v", "major": 1, "minimum_age_days": 14, "assets": {"amd64": "duckdb_cli-linux-amd64.zip", "arm64": "duckdb_cli-linux-arm64.zip"}},
+    "hf": {"mode": "auto", "source": "pypi", "package": "huggingface-hub"},
+    "pi": {"mode": "auto", "source": "npm", "package": "@earendil-works/pi-coding-agent", "minimum_age_days": 14},
+    "python": {"mode": "fixed", "version": "3.13.18", "source": "uv-managed", "package": "astral-sh/python-build-standalone", "catalog": "https://raw.githubusercontent.com/astral-sh/uv/{version}/crates/uv-python-managed/download-metadata.json"},
+    "docker": {"mode": "manual", "source": "apt"}
+  },
+  "security_exceptions": {}
+}
