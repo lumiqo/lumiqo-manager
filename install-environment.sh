@@ -6,13 +6,10 @@ root=$1
 inputs=$2
 revision=$3
 arch=$4
-analysis_smoke=$5
 
-analysis_project=/home/lumiqo/.local/share/lumiqot/python-analysis
 versions="$inputs/versions.json"
 node_version=$(jq -er '.node.version' "$versions")
 go_version=$(jq -er '.go.version' "$versions")
-python_version=$(jq -er '.python.version' "$versions")
 
 case "$arch" in
     amd64) uv_arch=x86_64 ;;
@@ -60,7 +57,7 @@ download() {
 check_managed_tools() (
     cd /
     export PATH="$release/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-    for name in uv mise node npm npx go gofmt duckdb python-analysis fd bat; do
+    for name in uv mise node npm npx go gofmt duckdb fd bat; do
         [[ -x "$release/bin/$name" ]] || return 1
     done
     "$release/bin/uv" --version &&
@@ -91,9 +88,6 @@ if [[ -z "$release" ]]; then
     release=$(mktemp -d "$root/versions/$revision-node$node_version-go$go_version-XXXXXX")
     chmod 0755 "$release"
     mkdir -p "$release/bin"
-    export UV_CACHE_DIR="$staging/uv-cache"
-    export UV_LINK_MODE=copy
-    export UV_NO_PROGRESS=1
 
     uv_target="$uv_arch-unknown-linux-gnu"
     download uv
@@ -123,8 +117,6 @@ if [[ -z "$release" ]]; then
         chmod 0755 "$release/bin/$name"
     done
 
-    printf '#!/bin/sh\nexec "%s/.venv/bin/python" "$@"\n' "$analysis_project" > "$release/bin/python-analysis"
-    chmod 0755 "$release/bin/python-analysis"
     ln -s /usr/bin/fdfind "$release/bin/fd"
     ln -s /usr/bin/batcat "$release/bin/bat"
 fi
@@ -137,11 +129,6 @@ for name in git curl wget cc rg fd bat tree jq yq shellcheck file unzip 7z zstd 
 done
 check_managed_tools
 
-runuser -u lumiqo -- env -i HOME=/home/lumiqo PATH="$PATH" LANG=C.UTF-8 \
-    /bin/bash "$inputs/setup-analysis.sh" "$release/bin/uv" "$inputs" "$analysis_project" "$python_version"
-runuser -u lumiqo -- env -i HOME=/home/lumiqo PATH="$PATH" LANG=C.UTF-8 \
-    "$release/bin/python-analysis" -I -B -c "$analysis_smoke"
-
 install -m 0644 "$inputs/runtime-policy.json" "$release/runtime-policy.json"
 cp "$staging/runtime-versions" "$release/.runtime-versions"
 printf '%s\n' "$revision" > "$release/.manager-revision"
@@ -151,7 +138,7 @@ mv -Tf "$staging/current" "$root/current"
 
 # Keep existing commands and user documentation in place.
 mkdir -p /usr/local/bin
-for name in uv mise duckdb node npm npx go gofmt python-analysis fd bat; do
+for name in uv mise duckdb node npm npx go gofmt fd bat; do
     destination="/usr/local/bin/$name"
     if [[ ! -e "$destination" && ! -L "$destination" ]]; then
         ln -sT "$root/current/bin/$name" "$destination"

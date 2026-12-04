@@ -38,7 +38,7 @@ func TestEnvironmentFailurePreservesCurrent(t *testing.T) {
 			if err := os.Symlink("versions/old", filepath.Join(root, "current")); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command("bash", "install-environment.sh", root, inputs, "test-revision", "amd64", analysisSmoke)
+			cmd := exec.Command("bash", "install-environment.sh", root, inputs, "test-revision", "amd64")
 			cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
 			output, err := cmd.CombinedOutput()
 			if err == nil {

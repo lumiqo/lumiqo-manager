@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,11 @@ import (
 // provisioning functions, including staged publication and installer checks.
 func TestUpdateRuntimeInstall(t *testing.T) {
 	requireUpdateSmoke(t)
+	project := "/home/lumiqo/.local/share/lumiqot/python-analysis"
+	before, err := os.Lstat(project)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
 	if _, err := setupHostAPT(true, strings.NewReader(""), os.Stderr); err != nil {
 		t.Fatal(err)
 	}
@@ -24,6 +30,17 @@ func TestUpdateRuntimeInstall(t *testing.T) {
 	}
 	if !managedEnvironmentReady() {
 		t.Fatalf("installed environment is unhealthy: %v", environmentHealth())
+	}
+	if _, err := os.Lstat(filepath.Join(environmentBin, "python-analysis")); !os.IsNotExist(err) {
+		t.Fatalf("expected the new payload to omit the analysis launcher, got %v", err)
+	}
+	after, err := os.Lstat(project)
+	if before == nil {
+		if !os.IsNotExist(err) {
+			t.Fatalf("expected the analysis project to remain absent, got %v", err)
+		}
+	} else if err != nil || !os.SameFile(before, after) || before.ModTime() != after.ModTime() {
+		t.Fatalf("existing analysis project changed during provisioning: %v", err)
 	}
 }
 

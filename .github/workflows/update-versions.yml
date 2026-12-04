@@ -9,7 +9,6 @@ on:
       - '**.go'
       - '**.sh'
       - 'scripts/**'
-      - 'analysis/**'
       - 'hf/**'
       - 'pi/**'
       - 'update-policy.json'

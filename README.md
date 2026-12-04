@@ -57,39 +57,6 @@ inspect or provision host components, including Docker, without inspecting or
 updating the Lumiqot distribution. Test deployment uses this mode before installing
 its local archive so a published release cannot replace the test package.
 
-## Shared Python workspace
-
-`python-analysis` runs the Python interpreter in the service user's persistent
-uv project at `~/.local/share/lumiqot/python-analysis/.venv`. Manager seeds
-`pyproject.toml`, `uv.lock`, and `.python-version` once from `analysis/` and
-creates the venv as `lumiqo`. Its Python installation and packages live in the
-user's data directories, outside `/opt/lumiqo/environment/versions`.
-
-For a Python library requested without a particular project context:
-
-```sh
-uv add --project ~/.local/share/lumiqot/python-analysis PACKAGE
-python-analysis script.py
-```
-
-Project-specific libraries belong to that project's environment. Standalone
-Python CLI applications normally use `uv tool install TOOL` instead.
-
-The shared project's manifest, lockfile, Python pin, and packages belong to the
-user. Manager updates never replace those files or sync an existing venv.
-Users may add, update, or remove the initially supplied analysis libraries.
-Readiness checks only require a working isolated interpreter, not the initial
-package set. If the venv is missing, setup restores it with the user's current
-lockfile and Python pin. Invalid user configuration is reported rather than
-replaced with Manager defaults.
-
-Update a library with `uv lock --project ~/.local/share/lumiqot/python-analysis
---upgrade-package PACKAGE`, then `uv sync --project
-~/.local/share/lumiqot/python-analysis --locked`. To change Python, adjust
-`requires-python` if necessary, pin the new version with `uv python pin
---project ~/.local/share/lumiqot/python-analysis VERSION`, and sync. Neither
-this interpreter nor its libraries follow Manager's automatic runtime updates.
-
 The Linux distribution renders `ENVIRONMENT.md`; Manager supplies runtime
 policy metadata and installs tools, without generating user documentation.
 
@@ -120,15 +87,14 @@ versions are excluded. The npm `latest` tag also caps eligible versions.
 | DuckDB | Stable 1.x, 14 days. Major changes need explicit review. | GitHub Releases publication time and SHA-256 asset digests |
 | hf | Stable, 7 days | PyPI universal wheel upload time and hash, checked against `hf/uv.lock` |
 | Pi | Stable, 14 days. Gives CLI and RPC changes extra time before adoption. | npm publication time and tarball integrity, checked against `pi/package-lock.json` |
-| Managed Python | Fixed patch version for new analysis projects and the hf venv | The pinned uv release's managed Python catalog supplies the build, hashes and download URLs. uv checks the selected build. |
+| Managed Python | Fixed patch version for the hf venv | The pinned uv release's managed Python catalog supplies the build, hashes and download URLs. uv checks the selected build. |
 | Docker Engine, Compose and Buildx | Manual upgrades through Manager's existing Docker command | Signed Docker APT repository. Host APT policy can still install updates. |
 
 The bootstrap lock preserves the previously adopted versions, including Pi
 1.8.0 from #7. Waiting periods govern future selections. System APT packages,
 `gh`, Google Cloud CLI and the Lumiqot Linux distribution keep their existing
-repository or release mechanisms. The shared analysis dependency lock is a seed
-for user-owned projects. User-installed tools and per-project runtimes keep
-their own versions.
+repository or release mechanisms. User-installed tools and per-project runtimes
+keep their own versions.
 
 Use `manual` to suspend resolution or `fixed` with an exact version to pin a
 tool. For tools other than managed Python, setting a different fixed version
@@ -191,8 +157,7 @@ stores stay outside the staged payloads.
 ## Hugging Face CLI
 
 Hugging Face CLI (`hf`) is a required component. `reconcile --apply` installs
-it when absent and restores it after removal, independently of the
-analysis environment. `tools list` includes `hf`.
+it when absent and restores it after removal. `tools list` includes `hf`.
 
 Manager downloads checksum-pinned uv and uses managed Python 3.13.18 to build
 a dedicated venv from `hf/pyproject.toml` and `hf/uv.lock`. The lock fixes
@@ -210,11 +175,11 @@ hf auth login
 hf download gpt2 config.json
 ```
 
-The Python runtime and venv live under `/opt/lumiqo/hf/versions/`, separately
-from analysis dependencies. Credentials and model caches use the invoking
-user's normal Hugging Face configuration and remain outside this managed
-payload. Manager does not log in automatically. An existing unmanaged
-`/usr/local/bin/hf` is reported as a conflict and is not overwritten.
+The Python runtime and venv live under `/opt/lumiqo/hf/versions/`.
+Credentials and model caches use the invoking user's normal Hugging Face
+configuration and remain outside this managed payload. Manager does not log in
+automatically. An existing unmanaged `/usr/local/bin/hf` is reported as a
+conflict and is not overwritten.
 
 ## Pi coding agent
 
