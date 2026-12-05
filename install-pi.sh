@@ -90,6 +90,9 @@ release=$(mktemp -d "$root/versions/$revision-XXXXXX")
 chmod 0755 "$release"
 mkdir -p -- "$release/bin" "$staging/home"
 cp -- "$inputs/package.json" "$inputs/package-lock.json" "$release/"
+# Inputs are private temporary files; the installed metadata must be readable
+# by the service user when Node resolves packages.
+chmod 0644 "$release/package.json" "$release/package-lock.json"
 cd "$release"
 HOME="$staging/home" PATH="$runtime_bin:/usr/bin:/bin" /usr/bin/timeout -k 10s 5m "$runtime_bin/npm" ci \
     --ignore-scripts --engine-strict --no-audit --no-fund --no-update-notifier --omit=dev --include=optional \

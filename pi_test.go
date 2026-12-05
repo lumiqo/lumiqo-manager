@@ -63,6 +63,8 @@ set -eu
 case "$1" in
     --version) echo v24.22.3 ;;
     */check-tools.mjs)
+        test "$(stat -c %a "$(dirname "$1")/package.json")" = 644
+        test "$(stat -c %a "$(dirname "$1")/package-lock.json")" = 644
         test "$PI_SUBAGENT_MAX_DEPTH" = 1
         test "$PI_SUBAGENT_MAX_SPAWNS_PER_SESSION" = 4
         test "$PI_SUBAGENT_MAX_SPAWNS_PER_RUN" = 4
