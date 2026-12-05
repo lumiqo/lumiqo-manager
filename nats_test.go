@@ -1,13 +1,17 @@
 package main
 
 import (
-	"bufio"
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -29,148 +33,187 @@ const previousNATSServer = `{
 }`
 
 func TestNATSInstall(t *testing.T) {
-	requireUpdateSmoke(t)
-	if _, err := os.Lstat(natsRoot + "/current"); !os.IsNotExist(err) {
-		t.Fatal("NATS installer smoke requires a fresh host")
-	}
-	locked := managedVersionLock["nats-server"]
-	t.Cleanup(func() { managedVersionLock["nats-server"] = locked })
-	managedVersionLock["nats-server"] = json.RawMessage(previousNATSServer)
-
-	manager := func(args ...string) {
-		t.Helper()
-		if err := run(args, nil, io.Discard, os.Stderr); err != nil {
+	server, cli := os.Getenv("LUMIQO_NATS_SERVER_TEST"), os.Getenv("LUMIQO_NATS_CLI_TEST")
+	previous := ""
+	if server == "" || cli == "" {
+		requireUpdateSmoke(t)
+		binaries, older := t.TempDir(), t.TempDir()
+		for _, name := range natsTools {
+			if err := unpackNATSBinary(binaries, name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		locked := managedVersionLock["nats-server"]
+		managedVersionLock["nats-server"] = json.RawMessage(previousNATSServer)
+		err := unpackNATSBinary(older, "nats-server")
+		managedVersionLock["nats-server"] = locked
+		if err != nil {
 			t.Fatal(err)
 		}
+		server, cli = filepath.Join(binaries, "nats-server"), filepath.Join(binaries, "nats")
+		previous = filepath.Join(older, "nats-server")
 	}
-	manager("install", "nats")
-	checkLiveNATSServer(t, "2.15.2")
+	dir := filepath.Join(t.TempDir(), "config")
+	uid := os.Getuid()
+	if uid == 0 {
+		uid = lumiqoUID()
+		if uid <= 0 {
+			t.Fatal("disposable runner needs a Lumiqot runtime account")
+		}
+	}
+	token, err := configureNATS(dir, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientPath := filepath.Join(dir, "clients", strconv.Itoa(uid)+".env")
+	for _, path := range []string{filepath.Join(dir, "token.env"), clientPath} {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("expected mode 0600 on %s: %v", path, err)
+		}
+	}
+	env, err := os.ReadFile(clientPath)
+	if err != nil || string(env) != "NATS_URL="+natsURL+"\nNATS_TOKEN="+token+"\n" {
+		t.Fatalf("client connection information differs from Manager's token source: %v", err)
+	}
+	stream, err := parseNATSStream(strings.NewReader(defaultNATSStreams))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "limits.conf"), []byte("max_file_store: 2147483648\nmax_memory_store: 134217728\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	const listener = `listen: "127.0.0.1:4222"`
+	if !strings.Contains(natsConfiguration, listener) || !strings.Contains(natsConfiguration, natsStore) {
+		t.Fatal("cannot isolate the listener and data directory in the embedded NATS configuration")
+	}
+	config := strings.Replace(natsConfiguration, listener, "host: 127.0.0.1\nport: -1", 1)
+	config = strings.Replace(config, natsStore, filepath.Join(dir, "store"), 1)
+	config += fmt.Sprintf("\nports_file_dir: %q\n", dir)
+	if err := validateNATSConfig(server, dir, []byte(config), token); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(dir, "nats.conf")
+	if err := os.WriteFile(configPath, []byte(config), 0644); err != nil {
+		t.Fatal(err)
+	}
+	first := server
+	if previous != "" {
+		first = previous
+	}
+	endpoint, stop := startTestNATS(t, first, configPath, token)
+	for _, bad := range []string{"", strings.Repeat("0", 64)} {
+		if _, err := natsCLI(cli, endpoint, bad, "stream", "ls"); err == nil {
+			t.Fatal("unexpected access without the shared token")
+		}
+	}
+	if err := initializeNATSStream(cli, endpoint, token, stream, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	check := func(endpoint, want string, args ...string) {
+		t.Helper()
+		out, err := natsCLI(cli, endpoint, token, args...)
+		if err != nil || !strings.Contains(string(out), want) {
+			t.Fatalf("%v: want %q, got %q (%v)", args, want, out, err)
+		}
+	}
+	check(endpoint, `"stream":"LUMIQO_EVENTS"`, "request", "--raw", "lumiqo.events.workflow.test", "workflow-event")
+	check(endpoint, "WORKFLOW_TEST", "consumer", "add", stream.Name, "WORKFLOW_TEST", "--pull", "--ack=explicit", "--deliver=all", "--defaults")
+	check(endpoint, "workflow-event", "consumer", "next", stream.Name, "WORKFLOW_TEST")
 
-	runCLI := func(profile string, args ...string) (string, error) {
+	reapply := func(endpoint string) {
 		t.Helper()
-		flags := []string{"--no-context", "--server", natsURL, "--timeout", "1s"}
-		if profile != "" {
-			flags = append(flags, "--nkey", natsConfig+"/keys/"+profile+".nk", "--inbox-prefix", "_INBOX."+profile)
+		preserved, err := configureNATS(dir, uid)
+		if err != nil || token != preserved {
+			t.Fatalf("reapply did not preserve the token: %v", err)
 		}
-		out, err := exec.Command("/usr/local/bin/nats", append(flags, args...)...).CombinedOutput()
-		return string(out), err
-	}
-	check := func(want, profile string, args ...string) string {
-		t.Helper()
-		out, err := runCLI(profile, args...)
-		if err != nil || !strings.Contains(out, want) {
-			t.Fatalf("%s %v: want %q, got %q (%v)", profile, args, want, out, err)
+		if err := initializeNATSStream(cli, endpoint, token, stream, io.Discard); err != nil {
+			t.Fatal(err)
 		}
-		return out
-	}
-	deny := func(profile string, args ...string) {
-		t.Helper()
-		out, _ := runCLI(profile, args...)
-		lower := strings.ToLower(out)
-		if !strings.Contains(lower, "permissions violation") && !strings.Contains(lower, "authorization violation") {
-			t.Fatalf("%s %v: expected permission error, got %q", profile, args, out)
-		}
-	}
-	check(`"stream":"LUMIQO_EVENTS"`, "worker", "request", "--raw", "lumiqo.events.smoke", "production-smoke")
-	check(`"stream":"LUMIQO_TEST"`, "ai", "request", "--raw", "lumiqo.test.smoke", "test-smoke")
-	check("SMOKE", "admin", "consumer", "add", "LUMIQO_EVENTS", "SMOKE", "--pull", "--ack=explicit", "--deliver=all", "--defaults")
-	check("production-smoke", "workflow", "consumer", "next", "LUMIQO_EVENTS", "SMOKE")
-
-	verifyStore := func() {
-		t.Helper()
-		out := check("LUMIQO_EVENTS", "admin", "consumer", "info", "LUMIQO_EVENTS", "SMOKE", "--json")
-		var consumer struct {
+		response, err := natsCLI(cli, endpoint, token, "consumer", "info", stream.Name, "WORKFLOW_TEST", "--json")
+		var info struct {
 			AckFloor struct {
 				StreamSeq int `json:"stream_seq"`
 			} `json:"ack_floor"`
 		}
-		if err := json.Unmarshal([]byte(out), &consumer); err != nil || consumer.AckFloor.StreamSeq != 1 {
-			t.Fatalf("workflow ACK was not persisted: %q (%v)", out, err)
+		if err != nil || json.Unmarshal(response, &info) != nil || info.AckFloor.StreamSeq != 1 {
+			t.Fatalf("workflow ACK was not preserved: %v (%s)", err, response)
 		}
-		check("cHJvZHVjdGlvbi1zbW9rZQ==", "ai", "request", "--raw", "lumiqo.read.events.get", `{"seq":1}`)
-		check("dGVzdC1zbW9rZQ==", "ai", "request", "--raw", "$JS.API.STREAM.MSG.GET.LUMIQO_TEST", `{"seq":1}`)
+		check(endpoint, "d29ya2Zsb3ctZXZlbnQ=", "request", "--raw", "$JS.API.STREAM.MSG.GET."+stream.Name, `{"seq":1}`)
 	}
-	verifyStore()
-	manager("install", "nats")
-	verifyStore()
-
-	if _, err := natsSystemctl("restart"); err != nil {
-		t.Fatal(err)
-	}
-	manager("install", "nats")
-	verifyStore()
-
-	managedVersionLock["nats-server"] = locked
-	manager("install", "nats")
-	if !natsBinariesReady(natsRoot + "/current") {
-		t.Fatal("NATS server and CLI did not upgrade to the lock")
-	}
-	verifyStore()
-
-	deny("", "request", "--raw", "lumiqo.events.smoke", "unauthenticated")
-	deny("ai", "request", "--raw", "lumiqo.events.smoke", "forbidden")
-	deny("workflow", "request", "--raw", "lumiqo.events.smoke", "forbidden")
-	deny("worker", "request", "--raw", "lumiqo.test.smoke", "forbidden")
-	deny("ai", "request", "--raw", "$JS.API.STREAM.DELETE.LUMIQO_EVENTS", "{}")
-	deny("ai", "request", "--raw", "$JS.API.CONSUMER.MSG.NEXT.LUMIQO_EVENTS.SMOKE", "1")
-	deny("worker", "request", "--raw", "$JS.API.STREAM.MSG.GET.LUMIQO_EVENTS", `{"seq":1}`)
-	deny("workflow", "request", "--raw", "$JS.API.STREAM.MSG.GET.LUMIQO_TEST", `{"seq":1}`)
-
-	manager("service", "disable", "nats")
-	manager("install", "nats")
-	if got := natsStatus(); got.Desired != "disabled" || got.State != "inactive" {
-		t.Fatalf("reinstall did not preserve disabled state: %+v", got)
-	}
-	manager("services")
-	manager("tools", "list")
-	manager("service", "enable", "nats")
-	verifyStore()
-
-	path := natsConfig + "/streams.json"
-	drift := strings.Replace(defaultNATSStreams, "1073741824", "1048576", 1)
-	if err := os.WriteFile(path, []byte(drift), 0644); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.WriteFile(path, []byte(defaultNATSStreams), 0644); err != nil {
-			t.Error(err)
-		}
-	})
-	err := run([]string{"install", "nats"}, nil, io.Discard, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "LUMIQO_EVENTS differs") {
+	reapply(endpoint)
+	stop()
+	endpoint, _ = startTestNATS(t, server, configPath, token)
+	reapply(endpoint)
+	drift := stream
+	drift.MaxBytes /= 2
+	if err := initializeNATSStream(cli, endpoint, token, drift, io.Discard); err == nil || !strings.Contains(err.Error(), "LUMIQO_EVENTS differs") {
 		t.Fatalf("expected stream drift report, got %v", err)
 	}
-	check(`"max_bytes":1073741824`, "ai", "request", "--raw", "lumiqo.read.events.info", "{}")
-	verifyStore()
+	reapply(endpoint)
 }
 
-func checkLiveNATSServer(t *testing.T, version string) {
+func startTestNATS(t *testing.T, binary, config, token string) (string, func()) {
 	t.Helper()
-	conn, err := net.DialTimeout("tcp4", "127.0.0.1:4222", time.Second)
-	if err != nil {
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, binary, "-c", config)
+	cmd.Env = []string{"NATS_TOKEN=" + token}
+	if err := cmd.Start(); err != nil {
+		cancel()
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	if err := conn.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+	stop := sync.OnceFunc(func() {
+		defer cancel()
+		// systemd stops the service with SIGTERM so JetStream can flush
+		// asynchronous consumer state before we reopen the store.
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			cancel()
+			<-done
+			t.Error("test NATS server did not shut down after SIGTERM")
+		}
+	})
+	t.Cleanup(stop)
+	path := filepath.Join(filepath.Dir(config), fmt.Sprintf("%s_%d.ports", filepath.Base(binary), cmd.Process.Pid))
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+	for {
+		var ports struct {
+			NATS []string `json:"nats"`
+		}
+		data, err := os.ReadFile(path)
+		if err == nil && json.Unmarshal(data, &ports) == nil && len(ports.NATS) == 1 &&
+			strings.HasPrefix(ports.NATS[0], "nats://127.0.0.1:") {
+			return ports.NATS[0], stop
+		}
+		select {
+		case <-done:
+			t.Fatal("test NATS server exited before opening a loopback listener")
+		case <-deadline.C:
+			t.Fatal("test NATS server did not advertise a loopback listener")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func TestLegacyNATSIsPreserved(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "config")
+	store := filepath.Join(dir, "store")
+	legacy := filepath.Join(store, "jetstream", "EVENTS")
+	if err := os.MkdirAll(legacy, 0700); err != nil {
 		t.Fatal(err)
 	}
-	line, err := bufio.NewReader(conn).ReadString('\n')
-	if err != nil {
+	if err := checkLegacyNATS(dir, store); err == nil || !strings.Contains(err.Error(), "legacy NATS") {
+		t.Fatalf("expected legacy diagnosis, got %v", err)
+	}
+	if _, err := os.Stat(legacy); err != nil {
 		t.Fatal(err)
-	}
-	var info struct {
-		Version      string
-		Host         string
-		Port         int
-		AuthRequired bool `json:"auth_required"`
-	}
-	if !strings.HasPrefix(line, "INFO ") {
-		t.Fatalf("expected NATS INFO greeting, got %q", line)
-	}
-	if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "INFO ")), &info); err != nil {
-		t.Fatal(err)
-	}
-	if info.Version != version || info.Host != "127.0.0.1" || info.Port != 4222 || !info.AuthRequired {
-		t.Fatalf("unexpected NATS listener configuration: %+v", info)
 	}
 }

@@ -95,79 +95,66 @@ independently. Use `journalctl -u lumiqo-nats.service` to diagnose startup.
 | Location | Purpose |
 | --- | --- |
 | `/opt/lumiqo/nats/current` | Active binaries, linked from `/usr/local/bin` |
-| `/etc/lumiqo/nats/nats.conf` | Manager-generated listener, accounts and permissions |
-| `/etc/lumiqo/nats/limits.conf` | Server-wide JetStream file and memory limits, initially 2 GiB and 128 MiB |
+| `/etc/lumiqo/nats/nats.conf` | Manager-generated listener and token authentication configuration |
+| `/etc/lumiqo/nats/token.env` | Root-owned token source, mode `0600`. systemd injects the token into the NATS service |
+| `/etc/lumiqo/nats/clients/<uid>.env` | Mode `0600` connection file owned by the managed `lumiqo` runtime user. The parent directory belongs to root |
+| `/etc/lumiqo/nats/limits.conf` | Server-wide JetStream limits, initially 2 GiB file and 128 MiB memory |
 | `/etc/lumiqo/nats/streams.json` | Initial stream age and byte limits |
-| `/etc/lumiqo/nats/keys` | Root-only NKey seeds |
 | `/var/lib/lumiqo-nats` | JetStream files and Consumer state on the Linux filesystem |
 
-| NATS account | Stream | Subject | Retention | Storage | Max age | Max bytes |
-| --- | --- | --- | --- | --- | --- | --- |
-| EVENTS | `LUMIQO_EVENTS` | `lumiqo.events.>` | LimitsPolicy | File | 30 days | 1 GiB |
-| TEST | `LUMIQO_TEST` | `lumiqo.test.>` | LimitsPolicy | File | 1 day | 100 MiB |
+`LUMIQO_EVENTS` uses `lumiqo.events.>`, file storage and LimitsPolicy, initially
+30 days and 1 GiB. Manager creates missing settings files and preserves edits.
+Set `max_age` (a Go duration such as `"720h"`) and `max_bytes` in
+`streams.json` before creation. Manager checks an existing stream against these
+settings and reports drift. To change retention deliberately, back up the
+store, edit the stream using an authenticated client, then set matching values
+in `streams.json`. Disabled services defer stream checks until enabled.
+Back up the store and configuration with the service stopped, protecting the
+token files. If Manager detects a legacy installation, it stops provisioning
+and leaves its configuration and data intact. Use a fresh configuration and
+data directory for the shared-token setup.
 
-Manager creates missing settings files and preserves edits. Set server limits
-in bytes in `limits.conf`. To choose initial stream limits, set `max_age`
-(a Go duration such as `"720h"`) and `max_bytes` (an integer) for each stream in
-`streams.json` before creation. Apply with `sudo lumiqo-manager install nats`.
-Manager verifies the managed stream fields and reports differences without
-editing, purging or recreating existing streams. For an intentional retention
-change, review which messages the new limits will expire, back up the store,
-update the stream explicitly with its admin profile, and set the corresponding
-values in `streams.json`. Disabled services defer stream checks until enabled.
-Keep the data directory on the Linux filesystem, especially on WSL2. Back up
-the data directory and configuration while the service is stopped, protecting
-the seed files in the backup.
+### Connecting clients
 
-### Client profiles
+Manager generates a 256-bit random token on the first apply and retains it
+across reconcile, updates and restarts. Every authenticated client in the
+default account has full publish, subscribe, stream and Consumer permissions.
+Manager automatically provisions the connection file for the `lumiqo` user.
+Worker reads it when using the standard `~/.config/lumiqot/worker.json`.
+Workflow setup commands and services receive `NATS_URL` and `NATS_TOKEN` as
+environment variables. Workflows manage their own Consumers.
 
-All connections require NKey authentication. Manager creates the following
-seeds under `/etc/lumiqo/nats/keys` and keeps them across upgrades.
-
-| Profile | Access | Client inbox prefix |
-| --- | --- | --- |
-| `admin` | Manage the production stream and its Consumers | Default or `_INBOX.admin` |
-| `admin-test` | Manage the test stream and its Consumers | Default or `_INBOX.admin-test` |
-| `worker` | Publish production events and receive publish ACKs | `_INBOX.worker` |
-| `workflow` | Subscribe to live production events, read history, and pull and ACK from existing production Consumers | `_INBOX.workflow` |
-| `ai` | Publish and read test events, and inspect production history through read-only imports | `_INBOX.ai` |
-
-Give each client OS account only its role's seed. Keep admin seeds root-only.
-For example, provision an AI CLI context for the current user with these commands.
+Run the pinned NATS CLI as `lumiqo`. Load the Manager-generated connection
+file in a subshell with shell tracing off so the token stays out of the
+command line, history and traces.
 
 ```sh
-install -d -m 0700 "$HOME/.config/lumiqo/nats"
-sudo install -m 0600 -o "$(id -un)" -g "$(id -gn)" \
-    /etc/lumiqo/nats/keys/ai.nk "$HOME/.config/lumiqo/nats/ai.nk"
-nats context save lumiqo-ai --server nats://127.0.0.1:4222 \
-    --nkey "$HOME/.config/lumiqo/nats/ai.nk" --inbox-prefix _INBOX.ai
-nats --context lumiqo-ai request --raw lumiqo.test.smoke '{"kind":"smoke"}'
-nats --context lumiqo-ai request --raw '$JS.API.STREAM.MSG.GET.LUMIQO_TEST' '{"seq":1}'
-nats --context lumiqo-ai request --raw lumiqo.read.events.info '{}'
-nats --context lumiqo-ai request --raw lumiqo.read.events.get '{"seq":1}'
+(
+    set +x
+    set -a
+    . "/etc/lumiqo/nats/clients/$(id -u).env" || exit 1
+    set +a
+    nats --no-context stream info LUMIQO_EVENTS
+)
 ```
 
-The test publish response contains a JetStream ACK with the stream and sequence.
-Message lookup responses carry base64-encoded payloads. Use `lumiqo.test.>` for
-experiments. Production publishers use the Worker profile with `lumiqo.events.>`
-and wait for the JetStream ACK. Create a durable pull Consumer as the production
-admin and use the workflow profile for delivery and ACKs.
+Processes with the same OS identity, and root, can access the connection
+information or process environment. This matches the trusted Workflow and AI
+execution model. Keep the listener on loopback. Token authentication is one
+layer of protection against unauthorized access to internal services.
+
+### Isolated tests
 
 ```sh
-sudo nats --no-context --server nats://127.0.0.1:4222 --nkey /etc/lumiqo/nats/keys/admin.nk \
-    consumer add LUMIQO_EVENTS MY_WORKFLOW --pull --deliver=all --ack=explicit --defaults
-nats --context lumiqo-workflow consumer next LUMIQO_EVENTS MY_WORKFLOW
+LUMIQO_NATS_SERVER_TEST="$(command -v nats-server)" \
+LUMIQO_NATS_CLI_TEST="$(command -v nats)" \
+  go test -run '^TestNATSInstall$' -count=1
 ```
 
-Create `lumiqo-workflow` with the same context procedure, using the workflow
-seed and `_INBOX.workflow`. For SDKs, pass the appropriate NKey seed file
-and configure the same inbox prefix. Consumers are provisioned by the admin.
-The workflow profile can pull from and ACK production Consumers on
-`LUMIQO_EVENTS`. The AI profile has only the two production history imports
-and cannot advance Consumer state. Applications sharing one OS user can read
-that user's seed files. An account with sudo can access all profiles. NATS ACLs
-enforce permissions per connection, while OS identities and file permissions
-govern access to the credentials.
+The test uses a temporary store and a random loopback port. It checks token
+authentication, stream retention across reapply and restart, and Consumer ACK
+persistence. The candidate update workflow uses the previous and candidate
+server releases against the same isolated store to check binary upgrades.
 
 ## Automatic update timing
 

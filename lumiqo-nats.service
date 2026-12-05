@@ -8,6 +8,7 @@ StartLimitBurst=5
 Type=simple
 User=lumiqo-nats
 Group=lumiqo-nats
+EnvironmentFile=/etc/lumiqo/nats/token.env
 ExecStart=/opt/lumiqo/nats/current/nats-server -c /etc/lumiqo/nats/nats.conf
 Restart=on-failure
 RestartSec=2s
