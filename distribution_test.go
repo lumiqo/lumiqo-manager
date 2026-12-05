@@ -118,9 +118,13 @@ func TestPackageValidation(t *testing.T) {
 	}
 }
 
-func releaseFixture(t *testing.T, tag string, badDigest bool) distributionRelease {
+func releaseFixture(t *testing.T, tag string, badDigest bool, extra ...archiveEntry) distributionRelease {
 	t.Helper()
-	archive := makeArchive(t, testManifest(tag), validEntries)
+	manifest := testManifest(tag)
+	for _, entry := range extra {
+		manifest.Files = append(manifest.Files, packageFile{entry.name, entry.mode, fmt.Sprintf("%x", sha256.Sum256([]byte(entry.data)))})
+	}
+	archive := makeArchive(t, manifest, append(append([]archiveEntry(nil), validEntries...), extra...))
 	name := "lumiqot-linux-" + tag + "-linux-amd64.tar.gz"
 	digest := sha256.Sum256(archive)
 	if badDigest {
@@ -272,6 +276,44 @@ func TestDistributionInstallUpdateRetentionAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.expect(t, "v1.1.0", "v1.1.0 status")
+}
+
+func TestDistributionPublishesCollectorWithActivePackage(t *testing.T) {
+	f := newFakeLifecycle(t)
+	f.mustApply(t, "v1.0.0")
+	link := filepath.Join(filepath.Dir(f.store.link), "artifact-collector")
+	if _, err := os.Lstat(link); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("collector link for legacy package: %v", err)
+	}
+	for _, tag := range []string{"v1.1.0", "v1.2.0"} {
+		entry := archiveEntry{packageCollector, tag, tar.TypeReg, 0755}
+		if err := f.apply(releaseFixture(t, tag, false, entry)); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(link)
+		if err != nil || string(data) != tag {
+			t.Fatalf("collector via PATH link = %q, %v, want %s", data, err, tag)
+		}
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if f.store.linkReady() {
+		t.Fatal("missing collector link reported ready")
+	}
+	if err := f.apply(releaseFixture(t, "v1.2.0", false)); err != nil {
+		t.Fatal(err)
+	}
+	if !f.store.linkReady() {
+		t.Fatal("collector link was not repaired")
+	}
+	if err := f.store.locked(func(s distributionStore) error { return s.rollback() }); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(link)
+	if err != nil || string(data) != "v1.1.0" {
+		t.Fatalf("collector after rollback = %q, %v", data, err)
+	}
 }
 
 func TestDistributionApplyIdempotentAndRepairsInstall(t *testing.T) {

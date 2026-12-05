@@ -416,6 +416,12 @@ The root-owned layout keeps release files immutable to the service account:
   .update.lock
 ```
 
+For packages with Artifact Collector, Manager links
+`/usr/local/bin/artifact-collector` to the active package's
+`current/bin/artifact-collector`. The link follows package updates and
+rollbacks. When rolling back to a package released before Collector was
+bundled, the link has no executable target.
+
 Each installation ID identifies a distinct verified copy, including when
 repairing the same release. Manager enables lingering for the `lumiqo` user
 systemd manager. The package CLI registers user units with stable paths through

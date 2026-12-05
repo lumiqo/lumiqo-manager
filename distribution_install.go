@@ -22,6 +22,7 @@ import (
 const distributionRoot = "/opt/lumiqo/distribution"
 const distributionLink = "/usr/local/bin/lumiqot"
 const distributionUser = "lumiqo"
+const packageCollector = "bin/artifact-collector"
 
 var installationID = regexp.MustCompile(`^(v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))-[0-9]+$`)
 
@@ -317,6 +318,9 @@ func (s distributionStore) activate(state installation, old, target string, roll
 	if err := s.switchTo(target); err != nil {
 		return s.fail(state, err)
 	}
+	if err := s.ensureCollectorLink(); err != nil {
+		return s.fail(state, err)
+	}
 	if err := s.start(target); err != nil {
 		return s.fail(state, err)
 	}
@@ -355,9 +359,35 @@ func (s distributionStore) ensureLink() error {
 	return syncDirectory(filepath.Dir(s.link))
 }
 
+func (s distributionStore) ensureCollectorLink() error {
+	collector := filepath.Join(s.root, "current", packageCollector)
+	if _, err := os.Stat(collector); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	bin := filepath.Dir(s.link)
+	if err := os.MkdirAll(bin, 0755); err != nil {
+		return err
+	}
+	if err := replaceLink(filepath.Join(bin, filepath.Base(packageCollector)), collector); err != nil {
+		return err
+	}
+	return syncDirectory(bin)
+}
+
 func (s distributionStore) linkReady() bool {
 	target, err := os.Readlink(s.link)
-	return err == nil && target == filepath.Join(s.root, "current", packageCLI)
+	if err != nil || target != filepath.Join(s.root, "current", packageCLI) {
+		return false
+	}
+	collector := filepath.Join(s.root, "current", packageCollector)
+	if _, err := os.Stat(collector); err != nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	target, err = os.Readlink(filepath.Join(filepath.Dir(s.link), filepath.Base(packageCollector)))
+	return err == nil && target == collector
 }
 
 func (s distributionStore) cleanup(current, previous string) error {

@@ -180,6 +180,9 @@ func (s distributionStore) apply(release distributionRelease, releaseErr error, 
 	version := packageVersion(current)
 	valid := current != "" && verifyDistribution(s.versionDir(current), version, s.arch, false) == nil
 	if valid && !shouldUpdate(version, release.tag, state.HoldRelease, explicit) {
+		if err := s.ensureCollectorLink(); err != nil {
+			return err
+		}
 		_, phase, _ := s.lifecycleStatus(current)
 		if !lifecycleReady(phase) {
 			if err := s.start(current); err != nil {
