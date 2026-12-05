@@ -26,6 +26,7 @@ const usage = `Usage: lumiqo-manager <command> [options]
   setup [--plan|--apply]        Check prerequisites, optionally install missing apt packages
   install lumiqot-linux  Install the optional Lumiqot distribution
   install docker         Install or explicitly update Docker Engine, Compose and Buildx
+  install nats           Install, update or verify the NATS Event Bus
   rollback               Activate the retained previous package
   reconcile --plan       Report environment differences as JSON
   reconcile --apply [--restore] [--environment-only]
@@ -36,6 +37,8 @@ const usage = `Usage: lumiqo-manager <command> [options]
   auth [--login pi] --provider PROVIDER
                          Check or sign in to a specific pi provider
   services               Report desired state, runtime status and health
+  service {enable|disable|status} nats
+                         Manage the system NATS Event Bus
   version                Report the Manager version
 
 Reports are JSON.
@@ -193,7 +196,7 @@ func setupHostAPT(apply bool, stdin io.Reader, stderr io.Writer, extra ...string
 
 func installedTools() map[string]bool {
 	tools := map[string]bool{}
-	for _, name := range []string{"git", "gh", "ntn", "gcloud", "codex", "mise", "uv", "docker", "hf", "pi", "node", "npm", "go", "gofmt", "duckdb"} {
+	for _, name := range []string{"git", "gh", "ntn", "gcloud", "codex", "mise", "uv", "docker", "hf", "pi", "node", "npm", "go", "gofmt", "duckdb", "nats", "nats-server"} {
 		tools[name] = installed(name)
 	}
 	return tools
@@ -220,6 +223,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	}
 	command := args[0]
 	options := args[1:]
+	if command == "service" {
+		return runNATSService(options, stdout, stderr)
+	}
 	switch command {
 	case "tools":
 		subcommand := "list"
@@ -253,7 +259,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		flags.StringVar(&archiveVersion, "archive-version", "", "install a local archive from stdin with this version")
 		flags.StringVar(&archiveHash, "archive-sha256", "", "expected SHA-256 of the local archive")
 		flags.Usage = func() {
-			fmt.Fprintln(stderr, "Usage: lumiqo-manager install docker | install [--archive-version VERSION --archive-sha256 HASH] lumiqot-linux")
+			fmt.Fprintln(stderr, "Usage: lumiqo-manager install {docker|nats} | install [--archive-version VERSION --archive-sha256 HASH] lumiqot-linux")
 		}
 	case "version", "rollback":
 	default:
@@ -267,7 +273,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	}
 	if command == "install" {
 		if flags.NArg() != 1 {
-			return errors.New("expected install docker or install lumiqot-linux")
+			return errors.New("expected install docker, install nats or install lumiqot-linux")
 		}
 		if archiveVersion != "" || archiveHash != "" {
 			if flags.Arg(0) != distributionRepo {
@@ -279,7 +285,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			}
 			return json.NewEncoder(stdout).Encode(report)
 		}
-		report, err := installOptional(flags.Arg(0), stdin, stderr)
+		report, err := installComponent(flags.Arg(0), stdin, stderr)
 		if err != nil {
 			return err
 		}
@@ -296,9 +302,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		result = distribution
+		nats := natsStatus()
+		result = struct {
+			distributionReport
+			NATS natsServiceStatus `json:"nats"`
+		}{distribution, nats}
 		if command == "status" {
-			result = map[string]any{"version": version, "system": host(), "tools": installedTools(), "distribution": distribution, "pi": piStatus()}
+			result = map[string]any{"version": version, "system": host(), "tools": installedTools(), "distribution": distribution, "pi": piStatus(), "nats": nats}
 		}
 	case "doctor":
 		result = doctor()

@@ -1,0 +1,23 @@
+[Unit]
+Description=Lumiqo NATS JetStream
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=lumiqo-nats
+Group=lumiqo-nats
+ExecStart=/opt/lumiqo/nats/current/nats-server -c /etc/lumiqo/nats/nats.conf
+Restart=on-failure
+RestartSec=2s
+StateDirectory=lumiqo-nats
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

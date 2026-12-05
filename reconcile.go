@@ -17,9 +17,9 @@ const hushLoginPath = "/home/lumiqo/.hushlogin"
 
 type installedComponents map[string]bool
 
-func installOptional(repo string, stdin io.Reader, stderr io.Writer) (reconcileReport, error) {
-	if repo != distributionRepo && repo != "docker" {
-		return reconcileReport{}, fmt.Errorf("unsupported optional repository %q", repo)
+func installComponent(repo string, stdin io.Reader, stderr io.Writer) (reconcileReport, error) {
+	if repo != distributionRepo && repo != "docker" && repo != "nats" {
+		return reconcileReport{}, fmt.Errorf("unsupported component %q", repo)
 	}
 	if os.Geteuid() != 0 {
 		return reconcileReport{}, errors.New("install requires root")
@@ -27,6 +27,12 @@ func installOptional(repo string, stdin io.Reader, stderr io.Writer) (reconcileR
 	if repo == "docker" {
 		return withComponentHistory(componentHistoryPath, func(history installedComponents, save func() error) (reconcileReport, error) {
 			components := []component{inspectDocker(true, stdin, stderr)}
+			return applyComponents(planComponents(components, history, false), components, history, save)
+		})
+	}
+	if repo == "nats" {
+		return withComponentHistory(componentHistoryPath, func(history installedComponents, save func() error) (reconcileReport, error) {
+			components := []component{inspectNATS(true, stderr)}
 			return applyComponents(planComponents(components, history, false), components, history, save)
 		})
 	}
@@ -127,6 +133,7 @@ func reconcile(apply, restore, environmentOnly bool, repo string, stdin io.Reade
 			}
 			components = append(components, c)
 		}
+		components = append(components, inspectNATS(apply, stderr))
 		report := planComponents(components, history, restore)
 		if !apply {
 			return report, nil
@@ -189,6 +196,10 @@ func applyComponents(report reconcileReport, components []component, history ins
 			report.Applied = append(report.Applied, c.name)
 			if report.Components[i].Action == "recover" && c.distribution.Pending.Old == "" && !history[c.name] {
 				continue
+			}
+		case "verify":
+			if err := c.install(); err != nil {
+				return report, fmt.Errorf("verify %s: %w", c.name, err)
 			}
 		case "none":
 		default:

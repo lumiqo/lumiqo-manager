@@ -8,6 +8,8 @@ on:
     paths:
       - '**.go'
       - '**.sh'
+      - 'nats.conf'
+      - 'lumiqo-nats.service'
       - 'scripts/**'
       - 'hf/**'
       - 'pi/**'
@@ -64,13 +66,13 @@ jobs:
       - name: Synchronize dependency locks for the candidate
         if: steps.resolve.outputs.changed == 'true'
         run: python3 scripts/dependency_locks.py --sync
-      - name: Install and smoke test hf and pi
+      - name: Install and smoke test hf, pi and NATS
         if: github.event_name == 'pull_request' || steps.resolve.outputs.changed == 'true'
         run: |
           python3 scripts/dependency_locks.py
           go test -c -o "$RUNNER_TEMP/manager-smoke.test"
           sudo env LUMIQO_INSTALL_SMOKE=1 \
-            "$RUNNER_TEMP/manager-smoke.test" -test.v -test.run '^TestUpdateCLIInstall$'
+            "$RUNNER_TEMP/manager-smoke.test" -test.v -test.run '^(TestUpdateCLIInstall|TestNATSInstall)$'
       - run: go test ./...
       - name: Prepare review patch
         if: steps.resolve.outputs.changed == 'true'

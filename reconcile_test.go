@@ -125,7 +125,7 @@ func TestReconcilePlanCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var report reconcileReport
-	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || len(report.Components) != 8 || len(report.Applied) != 0 {
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || len(report.Components) != 9 || len(report.Applied) != 0 {
 		t.Fatalf("unexpected plan %q, err = %v", stdout.String(), err)
 	}
 	if diff := report.Components[1]; diff.Name != "gcloud" || diff.Policy != "required" || diff.Action != "install" {
@@ -162,13 +162,17 @@ func TestReconcileEnvironmentOnlyPlanCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var report reconcileReport
-	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || len(report.Components) != 7 {
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || len(report.Components) != 8 {
 		t.Fatalf("unexpected environment plan %q, err = %v", stdout.String(), err)
 	}
 	foundDocker := false
+	foundNATS := false
 	for _, diff := range report.Components {
 		if diff.Name == distributionRepo || diff.Distribution != nil {
 			t.Fatalf("environment-only plan includes distribution: %+v", diff)
+		}
+		if diff.Name == "nats" {
+			foundNATS = diff.Policy == "required"
 		}
 		if diff.Name == "docker" {
 			foundDocker = true
@@ -177,7 +181,7 @@ func TestReconcileEnvironmentOnlyPlanCLI(t *testing.T) {
 			}
 		}
 	}
-	if !foundDocker {
-		t.Fatal("Docker missing from environment plan")
+	if !foundDocker || !foundNATS {
+		t.Fatal("required Docker or NATS missing from environment plan")
 	}
 }

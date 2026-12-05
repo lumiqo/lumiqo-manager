@@ -60,6 +60,115 @@ its local archive so a published release cannot replace the test package.
 The Linux distribution renders `ENVIRONMENT.md`; Manager supplies runtime
 policy metadata and installs tools, without generating user documentation.
 
+## NATS Event Bus
+
+Manager provisions the official `nats-server` and `nats` CLI for Ubuntu 24.04
+on amd64 and arm64. Both use the exact releases and SHA-256 digests in
+`versions.lock.json`. The tool update workflow verifies eligible stable releases
+under the existing release-age policy. Manager installs the reviewed lock during
+reconciliation.
+
+```sh
+sudo lumiqo-manager reconcile --apply --environment-only
+lumiqo-manager service status nats
+sudo lumiqo-manager service disable nats
+sudo lumiqo-manager service enable nats
+```
+
+`sudo lumiqo-manager install nats` applies or verifies just the Event Bus.
+A fresh host needs systemd, `curl`, `tar` and `unzip`. On WSL2, enable
+`systemd=true` under `[boot]` in `/etc/wsl.conf`, then shut down and restart
+WSL from Windows to apply that setting. Check that port 4222 is free. The
+single-node service listens at `nats://127.0.0.1:4222`. Keep Windows port
+proxies, LAN listeners and Gateway routes out of the setup. WSL's own localhost
+forwarding can make the port reachable from the Windows host.
+
+The system unit `lumiqo-nats.service` runs as the dedicated `lumiqo-nats`
+account. It starts by default and preserves the systemd enable/disable preference
+on subsequent reconciles. A temporary `systemctl stop lumiqo-nats` lasts until
+the next apply or boot when enabled. Manager reports NATS in `services` alongside
+distribution lifecycle state. The distribution lifecycle controls its own units
+independently. Use `journalctl -u lumiqo-nats.service` to diagnose startup.
+
+### Settings and persistent data
+
+| Location | Purpose |
+| --- | --- |
+| `/opt/lumiqo/nats/current` | Active binaries, linked from `/usr/local/bin` |
+| `/etc/lumiqo/nats/nats.conf` | Manager-generated listener, accounts and permissions |
+| `/etc/lumiqo/nats/limits.conf` | Server-wide JetStream file and memory limits, initially 2 GiB and 128 MiB |
+| `/etc/lumiqo/nats/streams.json` | Initial stream age and byte limits |
+| `/etc/lumiqo/nats/keys` | Root-only NKey seeds |
+| `/var/lib/lumiqo-nats` | JetStream files and Consumer state on the Linux filesystem |
+
+| NATS account | Stream | Subject | Retention | Storage | Max age | Max bytes |
+| --- | --- | --- | --- | --- | --- | --- |
+| EVENTS | `LUMIQO_EVENTS` | `lumiqo.events.>` | LimitsPolicy | File | 30 days | 1 GiB |
+| TEST | `LUMIQO_TEST` | `lumiqo.test.>` | LimitsPolicy | File | 1 day | 100 MiB |
+
+Manager creates missing settings files and preserves edits. Set server limits
+in bytes in `limits.conf`. To choose initial stream limits, set `max_age`
+(a Go duration such as `"720h"`) and `max_bytes` (an integer) for each stream in
+`streams.json` before creation. Apply with `sudo lumiqo-manager install nats`.
+Manager verifies the managed stream fields and reports differences without
+editing, purging or recreating existing streams. For an intentional retention
+change, review which messages the new limits will expire, back up the store,
+update the stream explicitly with its admin profile, and set the corresponding
+values in `streams.json`. Disabled services defer stream checks until enabled.
+Keep the data directory on the Linux filesystem, especially on WSL2. Back up
+the data directory and configuration while the service is stopped, protecting
+the seed files in the backup.
+
+### Client profiles
+
+All connections require NKey authentication. Manager creates the following
+seeds under `/etc/lumiqo/nats/keys` and keeps them across upgrades.
+
+| Profile | Access | Client inbox prefix |
+| --- | --- | --- |
+| `admin` | Manage the production stream and its Consumers | Default or `_INBOX.admin` |
+| `admin-test` | Manage the test stream and its Consumers | Default or `_INBOX.admin-test` |
+| `worker` | Publish production events and receive publish ACKs | `_INBOX.worker` |
+| `workflow` | Subscribe to live production events, read history, and pull and ACK from existing production Consumers | `_INBOX.workflow` |
+| `ai` | Publish and read test events, and inspect production history through read-only imports | `_INBOX.ai` |
+
+Give each client OS account only its role's seed. Keep admin seeds root-only.
+For example, provision an AI CLI context for the current user with these commands.
+
+```sh
+install -d -m 0700 "$HOME/.config/lumiqo/nats"
+sudo install -m 0600 -o "$(id -un)" -g "$(id -gn)" \
+    /etc/lumiqo/nats/keys/ai.nk "$HOME/.config/lumiqo/nats/ai.nk"
+nats context save lumiqo-ai --server nats://127.0.0.1:4222 \
+    --nkey "$HOME/.config/lumiqo/nats/ai.nk" --inbox-prefix _INBOX.ai
+nats --context lumiqo-ai request --raw lumiqo.test.smoke '{"kind":"smoke"}'
+nats --context lumiqo-ai request --raw '$JS.API.STREAM.MSG.GET.LUMIQO_TEST' '{"seq":1}'
+nats --context lumiqo-ai request --raw lumiqo.read.events.info '{}'
+nats --context lumiqo-ai request --raw lumiqo.read.events.get '{"seq":1}'
+```
+
+The test publish response contains a JetStream ACK with the stream and sequence.
+Message lookup responses carry base64-encoded payloads. Use `lumiqo.test.>` for
+experiments. Production publishers use the Worker profile with `lumiqo.events.>`
+and wait for the JetStream ACK. Create a durable pull Consumer as the production
+admin and use the workflow profile for delivery and ACKs.
+
+```sh
+sudo nats --no-context --server nats://127.0.0.1:4222 --nkey /etc/lumiqo/nats/keys/admin.nk \
+    consumer add LUMIQO_EVENTS MY_WORKFLOW --pull --deliver=all --ack=explicit --defaults
+nats --context lumiqo-workflow consumer next LUMIQO_EVENTS MY_WORKFLOW
+```
+
+Create `lumiqo-workflow` with the same context procedure, using the workflow
+seed and `_INBOX.workflow`. For SDKs, pass the appropriate NKey seed file
+and configure the same inbox prefix. Consumers are provisioned by the admin.
+The workflow profile can pull from and ACK production Consumers on
+`LUMIQO_EVENTS`. The AI profile has only the two production history imports
+and cannot advance Consumer state. Applications sharing one OS user can read
+that user's seed files. An account with sudo can access all profiles. NATS ACLs
+enforce permissions per connection, while OS identities and file permissions
+govern access to the credentials.
+
 ## Automatic update timing
 
 When installed and enabled, the bundled Updater timer runs daily with up to
