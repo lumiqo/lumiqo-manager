@@ -419,8 +419,8 @@ The root-owned layout keeps release files immutable to the service account:
 For packages with Artifact Collector, Manager links
 `/usr/local/bin/artifact-collector` to the active package's
 `current/bin/artifact-collector`. The link follows package updates and
-rollbacks. When rolling back to a package released before Collector was
-bundled, the link has no executable target.
+rollbacks. When switching to a package without Collector, an existing link
+has no executable target.
 
 Each installation ID identifies a distinct verified copy, including when
 repairing the same release. Manager enables lingering for the `lumiqo` user
