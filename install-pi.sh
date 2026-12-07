@@ -115,6 +115,10 @@ JS
     printf '#!/bin/bash\n'
     printf 'node=%q\nrelease=%q\n' "$runtime_bin/node" "$release"
     cat <<'WRAPPER'
+git_bin=/opt/lumiqo/distribution/current/libexec/lumiqot/git-bin
+if [[ -x $git_bin/git ]]; then
+    export PATH="$git_bin:$PATH"
+fi
 export PI_SUBAGENT_MAX_DEPTH=1
 export PI_SUBAGENT_MAX_SPAWNS_PER_SESSION=4
 export PI_SUBAGENT_MAX_SPAWNS_PER_RUN=4
