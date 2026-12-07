@@ -485,6 +485,23 @@ func (s distributionStore) stagePackage(tag string, unpack func(string) error) (
 
 func userManager() (*user.User, error) { return user.Lookup(distributionUser) }
 
+// Distribution-only installs also need the system executable for
+// interactive users and services with a clean PATH.
+func ensureSystemLFS() error {
+	if _, err := probe("/usr/bin/git-lfs", "version"); err == nil {
+		return nil
+	}
+	for _, args := range [][]string{{"update"}, {"install", "-y", "--reinstall", "--", "git-lfs"}} {
+		if err := interactive(os.Stdin, os.Stderr, os.Stderr, "/usr/bin/apt-get", args...); err != nil {
+			return fmt.Errorf("provision system git-lfs: %w", err)
+		}
+	}
+	if _, err := probe("/usr/bin/git-lfs", "version"); err != nil {
+		return fmt.Errorf("verify system git-lfs after installation: %w", err)
+	}
+	return nil
+}
+
 func prepareUserManager() error {
 	if os.Geteuid() != 0 {
 		return errors.New("package installation requires root for system integration")

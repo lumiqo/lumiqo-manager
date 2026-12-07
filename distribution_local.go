@@ -23,6 +23,9 @@ func installLocalDistribution(tag, digest string, archive io.Reader) (distributi
 		return report, err
 	}
 	err = store.locked(func(store distributionStore) error {
+		if err := ensureSystemLFS(); err != nil {
+			return err
+		}
 		if err := prepareUserManager(); err != nil {
 			return err
 		}
