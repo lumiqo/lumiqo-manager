@@ -106,6 +106,9 @@ PI
 chmod +x node_modules/.bin/pi
 `
 	write(npm, validNpm)
+	agentDir := filepath.Join(dir, "home/.pi/agent")
+	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+	models := filepath.Join(agentDir, "models.json")
 	t.Setenv("NODE_OPTIONS", "test-caller-option")
 	t.Setenv("OPENAI_API_KEY", "test-caller-credential")
 
@@ -139,6 +142,17 @@ chmod +x node_modules/.bin/pi
 	}
 	reconcile("install", true, false)
 	initial := current()
+	if data, err := os.ReadFile(models); err != nil || string(data) != piModels {
+		t.Fatalf("default models.json not placed: %v", err)
+	}
+	if info, err := os.Stat(models); err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("default models.json mode: %v, %v", info, err)
+	}
+	if leftovers, _ := filepath.Glob(filepath.Join(agentDir, ".models.json.*")); len(leftovers) != 0 {
+		t.Fatalf("temporary catalog files left: %v", leftovers)
+	}
+	custom := `{"providers":{}}`
+	write(models, custom)
 
 	write(npm, "#!/bin/sh\nexit 7\n")
 	reconcile("none", true, false)
@@ -177,6 +191,9 @@ chmod +x node_modules/.bin/pi
 	reconcile("update", true, false)
 	if current() == old || !piSmoke(filepath.Join(root, initial, "bin/pi"), piTargetVersion) {
 		t.Fatal("update failed to switch current or retain the old payload")
+	}
+	if data, err := os.ReadFile(models); err != nil || string(data) != custom {
+		t.Fatalf("update replaced the user's models.json: %q, %v", data, err)
 	}
 	if err := os.Remove(filepath.Join(root, current(), "bin/pi")); err != nil {
 		t.Fatal(err)
@@ -238,5 +255,30 @@ func TestPiRechecksAfterEnvironment(t *testing.T) {
 	report, err := applyComponents(planComponents(components, history, false), components, history, func() error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "unmanaged pi") || report.Components[1].Action != "blocked" {
 		t.Fatalf("unexpected apply result: %+v, %v", report, err)
+	}
+}
+
+func TestPiDefaultModels(t *testing.T) {
+	var catalog struct {
+		Providers map[string]struct {
+			BaseURL string `json:"baseUrl"`
+			API     string
+			Models  []struct {
+				ID            string
+				ContextWindow int
+				MaxTokens     int
+				Reasoning     bool
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(piModels), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	ollama := catalog.Providers["ollama"]
+	if ollama.API != "openai-completions" || ollama.BaseURL == "" || len(ollama.Models) != 1 {
+		t.Fatalf("unexpected ollama provider: %+v", ollama)
+	}
+	if m := ollama.Models[0]; m.ID != "qwen4-pi:latest" || m.ContextWindow != 65536 || !m.Reasoning {
+		t.Fatalf("unexpected default model: %+v", m)
 	}
 }

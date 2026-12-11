@@ -1,0 +1,32 @@
+{
+  "providers": {
+    "ollama": {
+      "baseUrl": "http://172.17.0.1:11434/v1",
+      "api": "openai-completions",
+      "models": [
+        {
+          "id": "qwen4-pi:latest",
+          "name": "Qwen 4 Local 64K",
+          "contextWindow": 65536,
+          "maxTokens": 16384,
+          "samplingParams": {},
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": "none",
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": "xhigh",
+            "max": "max"
+          },
+          "compat": {
+            "supportsReasoningEffort": true,
+            "supportsDeveloperRole": false,
+            "thinkingFormat": "openai"
+          }
+        }
+      ]
+    }
+  }
+}

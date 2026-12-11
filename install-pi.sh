@@ -46,6 +46,7 @@ destination=$4
 runtime_bin=$5
 expected=$6
 service_user=$7
+agent_dir=$8
 target="$root/current/bin/pi"
 
 if [[ -e $destination || -L $destination ]]; then
@@ -135,3 +136,25 @@ if [[ ! -L $destination || $(readlink -- "$destination") != "$target" ]]; then
     created_link=true
 fi
 mv -Tf -- "$staging/current" "$root/current"
+
+# Offer the default model catalog once. An existing models.json (even a
+# dangling symlink) is never replaced; ln fails rather than overwrite, and the
+# file is written by the Pi user so root never follows paths in their home.
+seed=()
+if [[ $EUID == 0 ]]; then
+    seed=(/usr/sbin/runuser -u "$service_user" --)
+fi
+if ! "${seed[@]}" /bin/bash -c '
+    set -euo pipefail
+    umask 077
+    if [[ -e $1/models.json || -L $1/models.json ]]; then
+        exit 0
+    fi
+    mkdir -p -- "$1"
+    tmp=$(mktemp -- "$1/.models.json.XXXXXX")
+    trap '\''rm -f -- "$tmp"'\'' EXIT
+    cat > "$tmp"
+    ln -- "$tmp" "$1/models.json" 2>/dev/null || true
+' seed "$agent_dir" < "$inputs/models.json"; then
+    echo "Could not place the default Pi models.json in $agent_dir" >&2
+fi

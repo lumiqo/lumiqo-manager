@@ -325,6 +325,10 @@ without refreshing OAuth or printing credentials. `ready` describes local
 credential resolution. Manager preserves the invoking user's
 `~/.pi/agent/` (or `PI_CODING_AGENT_DIR`), including credentials, settings,
 sessions, and extensions, during install, update, and repair.
+When that directory has no `models.json`, install, update, and repair place
+the default catalog from `pi/models.json` (Ollama `qwen4-pi:latest`). An
+existing `models.json` is never replaced. Root installs target the `lumiqo`
+user's `~/.pi/agent/`.
 
 ### Managed Pi extensions
 
