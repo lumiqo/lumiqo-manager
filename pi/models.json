@@ -11,6 +11,7 @@
           "maxTokens": 16384,
           "samplingParams": {},
           "reasoning": true,
+          "input": ["text", "image"],
           "thinkingLevelMap": {
             "off": "none",
             "minimal": null,
