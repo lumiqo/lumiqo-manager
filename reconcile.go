@@ -122,6 +122,10 @@ func reconcile(apply, restore, environmentOnly bool, repo string, stdin io.Reade
 			return current
 		}
 		components = append(components, pi)
+		playwright := inspectPlaywright(stderr)
+		// Check Playwright again against the runtime actually selected by apply.
+		playwright.refresh = func() component { return inspectPlaywright(stderr) }
+		components = append(components, playwright)
 		if !environmentOnly {
 			c, err := inspectDistribution(repo == distributionRepo, apply)
 			if err != nil {

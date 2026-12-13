@@ -196,7 +196,7 @@ func setupHostAPT(apply bool, stdin io.Reader, stderr io.Writer, extra ...string
 
 func installedTools() map[string]bool {
 	tools := map[string]bool{}
-	for _, name := range []string{"git", "gh", "ntn", "gcloud", "codex", "mise", "uv", "docker", "hf", "pi", "node", "npm", "go", "gofmt", "duckdb", "nats", "nats-server"} {
+	for _, name := range []string{"git", "gh", "ntn", "gcloud", "codex", "mise", "uv", "docker", "hf", "pi", "playwright", "node", "npm", "go", "gofmt", "duckdb", "nats", "nats-server"} {
 		tools[name] = installed(name)
 	}
 	return tools
@@ -213,6 +213,7 @@ func doctor() any {
 		"tools":            installedTools(),
 		"environment":      environmentHealth(),
 		"pi":               piStatus(),
+		"playwright":       playwrightStatus(),
 	}
 }
 

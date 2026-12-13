@@ -24,7 +24,7 @@ var environmentVersions = lockInputs("uv", "mise", "duckdb", "node", "go")
 
 // The component history lock serializes provisioning and publication.
 func environmentRevision() string {
-	revision := sha256.Sum256([]byte(environmentInstaller + environmentVersions + runtimePolicy() + strings.Join(packages, "\n")))
+	revision := sha256.Sum256([]byte(environmentInstaller + environmentVersions + runtimePolicy() + strings.Join(packages, "\n") + playwrightNodeFolder))
 	return fmt.Sprintf("%x", revision[:12])
 }
 
@@ -64,7 +64,7 @@ func provisionEnvironment(stderr io.Writer) error {
 			return err
 		}
 	}
-	cmd := exec.Command("/bin/bash", "-s", "--", environmentRoot, inputs, environmentRevision(), runtime.GOARCH)
+	cmd := exec.Command("/bin/bash", "-s", "--", environmentRoot, inputs, environmentRevision(), runtime.GOARCH, playwrightNodeFolder)
 	cmd.Dir = "/"
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C.UTF-8"}
 	cmd.Stdin = strings.NewReader(environmentInstaller)

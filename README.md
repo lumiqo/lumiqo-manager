@@ -42,7 +42,9 @@ installs the latest available `google-cloud-cli` package.
 Manager installs shared Node.js and Go from their upstream archives, checking
 the hashes in `versions.lock.json`. It also provisions mise for project use.
 The environment exposes `node`, `npm`, `npx`, `go`, and `gofmt` in
-`/usr/local/bin`, preserving any existing commands at those paths. Payloads
+`/usr/local/bin`, preserving any existing commands at those paths. The shared
+Node.js runtime's `lib/node` global module folder links to the managed
+[Playwright](#playwright) release. Payloads
 retain `runtime-policy.json` for older Lumiqot Linux documentation renderers.
 
 `reconcile --plan` uses the embedded lock and checks local health without
@@ -183,6 +185,7 @@ versions are excluded. The npm `latest` tag also caps eligible versions.
 | DuckDB | Stable 1.x, 14 days. Major changes need explicit review. | GitHub Releases publication time and SHA-256 asset digests |
 | hf | Stable, 7 days | PyPI universal wheel upload time and hash, checked against `hf/uv.lock` |
 | Pi | Stable, 14 days. Gives CLI and RPC changes extra time before adoption. | npm publication time and tarball integrity, checked against `pi/package-lock.json` |
+| Playwright | Stable, 7 days | npm publication time and tarball integrity, checked against `playwright/package-lock.json`. The locked package pins the Chromium build, which Playwright downloads from its CDN over HTTPS without a separate digest. |
 | Managed Python | Fixed patch version for the hf venv | The pinned uv release's managed Python catalog supplies the build, hashes and download URLs. uv checks the selected build. |
 | Docker Engine, Compose and Buildx | Manual upgrades through Manager's existing Docker command | Signed Docker APT repository. Host APT policy can still install updates. |
 
@@ -213,7 +216,8 @@ The **Verify tool versions** workflow runs daily and can be dispatched
 manually. It reads public upstream metadata, generates a candidate in its
 checkout, uses the candidate npm and uv to synchronize dependency locks,
 installs the environment and CLIs on a disposable runner, and runs the
-resolver tests and `go test ./...`. Pi smoke covers `--version`, `--help`,
+resolver tests and `go test ./...`. Playwright smoke launches headless
+Chromium and resolves `require("playwright")` from an unrelated directory. Pi smoke covers `--version`, `--help`,
 and the local RPC `get_state` handshake with an isolated home and no model
 requests. The RPC probe follows the
 [Pi RPC contract](https://github.com/earendil-works/pi/blob/v1.8.0/packages/coding-agent/docs/rpc.md).
@@ -356,6 +360,44 @@ Manager adds no credentials or provider configuration.
 The managed launcher caps delegation at one child level and sets a spawn
 budget of four per run and four per session. Subagents run under the
 invoking account and use Pi's and the extension's tool and trust controls.
+
+## Playwright
+
+Playwright is a required component installed by `reconcile --apply` and
+`reconcile --apply --environment-only`. Manager installs the `playwright` npm
+package from the committed `playwright/package-lock.json` with
+`npm ci --ignore-scripts`, then installs the Chromium and Chromium headless
+shell builds that the package pins, together with missing Chromium system
+libraries from apt. A release needs about 720 MB.
+
+With the shared Node.js runtime, CommonJS code can load Playwright from any
+directory without a project install:
+
+```js
+const { chromium } = require("playwright");
+const browser = await chromium.launch();
+```
+
+Node.js searches the runtime's `lib/node` global folder after `node_modules`
+and `NODE_PATH`. Manager links that folder to
+`/opt/lumiqo/playwright/current/lib/node`, which holds a small `playwright`
+module that selects the bundled browsers and loads the managed package. A
+project's own `playwright` or `@playwright/test` dependency takes precedence
+and keeps using its own browsers. ES module `import` statements do not search
+global folders; use `createRequire` or add Playwright to the project. Node.js
+selected through mise does not see the managed module.
+
+The `playwright` CLI is published at `/usr/local/bin/playwright` and uses the
+same browsers, for example `playwright screenshot URL file.png`. An unmanaged
+entry at that path blocks publication. Both the module and the CLI respect an
+existing `PLAYWRIGHT_BROWSERS_PATH`.
+
+Manager tests each release as the `lumiqo` service user in a temporary home
+by launching headless Chromium and rendering a page, then atomically switches
+`/opt/lumiqo/playwright/current`. Previous releases under
+`/opt/lumiqo/playwright/versions/` are retained for running processes. Status
+and plan checks verify the CLI version, module resolution, and browser files
+without launching Chromium. Firefox and WebKit are not installed.
 
 ## Docker Engine
 

@@ -18,6 +18,7 @@
     "nats-server": {"mode": "auto", "source": "github", "package": "nats-io/nats-server", "tag_prefix": "v", "major": 2, "assets": {"amd64": "nats-server-v{version}-linux-amd64.tar.gz", "arm64": "nats-server-v{version}-linux-arm64.tar.gz"}},
     "hf": {"mode": "auto", "source": "pypi", "package": "huggingface-hub"},
     "pi": {"mode": "auto", "source": "npm", "package": "@earendil-works/pi-coding-agent", "minimum_age_days": 14},
+    "playwright": {"mode": "auto", "source": "npm", "package": "playwright"},
     "python": {"mode": "fixed", "version": "3.13.18", "source": "uv-managed", "package": "astral-sh/python-build-standalone", "catalog": "https://raw.githubusercontent.com/astral-sh/uv/{version}/crates/uv-python-managed/download-metadata.json"},
     "docker": {"mode": "manual", "source": "apt"}
   },
