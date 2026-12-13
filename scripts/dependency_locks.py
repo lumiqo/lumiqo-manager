@@ -11,7 +11,8 @@ from pathlib import Path
 from update_versions import REPO
 
 HF = "huggingface-hub"
-PI = "@earendil-works/pi-coding-agent"
+# Manager tool name -> npm package pinned in <tool>/package.json.
+NPM = {"pi": "@earendil-works/pi-coding-agent", "playwright": "playwright"}
 RUNTIME = Path("/opt/lumiqo/environment/current/bin")
 
 
@@ -36,24 +37,26 @@ def sync(entries):
             cwd=hf, env=env, check=True,
         )
 
-    pi = REPO / "pi"
-    manifest = pi / "package.json"
+    for name, package_name in NPM.items():
+        sync_npm(REPO / name, package_name, entries[name]["version"], env)
+
+
+def sync_npm(project, name, expected, env):
+    manifest = project / "package.json"
     package = read_json(manifest)
-    expected = entries["pi"]["version"]
-    changed = package["dependencies"][PI] != expected
+    changed = package["dependencies"][name] != expected
     if changed:
-        package["dependencies"][PI] = expected
+        package["dependencies"][name] = expected
         manifest.write_text(json.dumps(package, indent=2) + "\n")
-    packages = read_json(pi / "package-lock.json")["packages"]
-    if changed or packages.get("node_modules/" + PI, {}).get("version") != expected:
+    packages = read_json(project / "package-lock.json")["packages"]
+    if changed or packages.get("node_modules/" + name, {}).get("version") != expected:
         with tempfile.TemporaryDirectory() as directory:
             subprocess.run(
                 [RUNTIME / "npm", "install", "--package-lock-only", "--ignore-scripts", "--engine-strict",
                  "--no-audit", "--no-fund", f"--userconfig={directory}/user.npmrc",
                  f"--globalconfig={directory}/global.npmrc", "--registry=https://registry.npmjs.org"],
-                cwd=pi, env=env, check=True,
+                cwd=project, env=env, check=True,
             )
-
 
 def check(entries):
     hf = REPO / "hf"
@@ -70,20 +73,19 @@ def check(entries):
     ):
         raise ValueError("hf/uv.lock does not match the hf version and official wheel hash")
 
-    pi = REPO / "pi"
-    manifest = read_json(pi / "package.json")
-    packages = read_json(pi / "package-lock.json")["packages"]
-    expected = entries["pi"]
-    lock = packages["node_modules/" + PI]
-    if (
-        manifest["dependencies"][PI] != expected["version"]
-        or packages[""]["dependencies"][PI] != expected["version"]
-        or lock["version"] != expected["version"]
-        or lock["resolved"] != expected["artifact"]
-        or lock["integrity"] != expected["integrity"]
-    ):
-        raise ValueError("pi manifest or npm lock does not match the pi version and official integrity")
-
+    for name, package_name in NPM.items():
+        manifest = read_json(REPO / name / "package.json")
+        packages = read_json(REPO / name / "package-lock.json")["packages"]
+        expected = entries[name]
+        lock = packages["node_modules/" + package_name]
+        if (
+            manifest["dependencies"][package_name] != expected["version"]
+            or packages[""]["dependencies"][package_name] != expected["version"]
+            or lock["version"] != expected["version"]
+            or lock["resolved"] != expected["artifact"]
+            or lock["integrity"] != expected["integrity"]
+        ):
+            raise ValueError(f"{name} manifest or npm lock does not match the {name} version and official integrity")
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

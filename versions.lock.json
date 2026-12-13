@@ -120,6 +120,14 @@
       "verification": "npm-integrity",
       "version": "1.8.0"
     },
+    "playwright": {
+      "artifact": "https://registry.npmjs.org/playwright/-/playwright-1.65.2.tgz",
+      "integrity": "sha512-Bfg9lfUnqknFzjWrvz2GMckl656TWYwDHiR+T8MQK1V+Sp1D+ODuxpcsnMQ31BYH+LBiKs6kXRMInesqO8F41w==",
+      "published_at": "2026-12-01T17:53:45.463Z",
+      "source": "https://registry.npmjs.org/playwright",
+      "verification": "npm-integrity",
+      "version": "1.65.2"
+    },
     "python": {
       "assets": {
         "amd64": {

@@ -6,6 +6,7 @@ root=$1
 inputs=$2
 revision=$3
 arch=$4
+node_global=$5
 
 versions="$inputs/versions.json"
 node_version=$(jq -er '.node.version' "$versions")
@@ -60,6 +61,7 @@ check_managed_tools() (
     for name in uv mise node npm npx go gofmt duckdb fd bat; do
         [[ -x "$release/bin/$name" ]] || return 1
     done
+    [[ $(readlink "$release/node/lib/node") == "$node_global" ]] || return 1
     "$release/bin/uv" --version &&
     MISE_OFFLINE=1 MISE_DISABLE_UPDATE_WARNING=1 "$release/bin/mise" --version &&
     [[ $(runuser -u lumiqo -- env -i PATH="$PATH" HOME=/home/lumiqo LANG=C.UTF-8 node --version) == "v$node_version" ]] &&
@@ -104,6 +106,9 @@ if [[ -z "$release" ]]; then
     download node
     tar -xJf "$staging/archive" --strip-components=1 -C "$node_dir"
     ln -s "$node_dir/bin/node" "$release/bin/node"
+    # Node.js searches <prefix>/lib/node for modules not found in node_modules.
+    # Point it at the Playwright component; the link is harmless while dangling.
+    ln -sT "$node_global" "$node_dir/lib/node"
     download go
     tar -xzf "$staging/archive" -C "$release"
     go_dir="$release/go"
