@@ -56,6 +56,20 @@ func TestUpdateCLIInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	testPiRPC(t)
+	if err := installPlaywright(playwrightRoot, playwrightLink, environmentBin, os.Stderr); err != nil {
+		t.Fatal(err)
+	}
+	if c := inspectPlaywright(os.Stderr); !c.ready {
+		t.Fatalf("installed playwright is unhealthy: %+v", c)
+	}
+	// Plain node resolves the managed module from an unrelated directory.
+	cmd := exec.Command("/usr/sbin/runuser", "-u", piServiceUser, "--", "/usr/bin/env", "-i", "HOME=/tmp",
+		"PATH=/usr/bin:/bin", "/usr/local/bin/node", "-p", `require("fs").realpathSync(require.resolve("playwright"))`)
+	cmd.Dir = "/tmp"
+	output, err := cmd.Output()
+	if err != nil || !strings.HasPrefix(string(output), playwrightRoot+"/versions/") {
+		t.Fatalf("global playwright module resolved to %q: %v", output, err)
+	}
 }
 
 func requireUpdateSmoke(t *testing.T) {

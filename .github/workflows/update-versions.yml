@@ -13,6 +13,7 @@ on:
       - 'scripts/**'
       - 'hf/**'
       - 'pi/**'
+      - 'playwright/**'
       - 'update-policy.json'
       - 'versions.lock.json'
       - '.github/workflows/update-versions.yml'
@@ -66,7 +67,7 @@ jobs:
       - name: Synchronize dependency locks for the candidate
         if: steps.resolve.outputs.changed == 'true'
         run: python3 scripts/dependency_locks.py --sync
-      - name: Install and smoke test hf, pi and NATS
+      - name: Install and smoke test hf, pi, Playwright and NATS
         if: github.event_name == 'pull_request' || steps.resolve.outputs.changed == 'true'
         run: |
           python3 scripts/dependency_locks.py
@@ -80,6 +81,7 @@ jobs:
           git diff --check
           git rev-parse HEAD > "$RUNNER_TEMP/base-commit"
           git diff -- versions.lock.json hf/pyproject.toml hf/uv.lock pi/package.json pi/package-lock.json \
+            playwright/package.json playwright/package-lock.json \
             > "$RUNNER_TEMP/tool-versions.patch"
           test -s "$RUNNER_TEMP/tool-versions.patch"
       - uses: actions/upload-artifact@v6
