@@ -278,41 +278,28 @@ func TestDistributionInstallUpdateRetentionAndRollback(t *testing.T) {
 	f.expect(t, "v1.1.0", "v1.1.0 status")
 }
 
-func TestDistributionPublishesCollectorWithActivePackage(t *testing.T) {
+func TestDistributionRemovesLegacyCollectorLink(t *testing.T) {
 	f := newFakeLifecycle(t)
 	f.mustApply(t, "v1.0.0")
-	link := filepath.Join(filepath.Dir(f.store.link), "artifact-collector")
-	if _, err := os.Lstat(link); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("collector link for legacy package: %v", err)
-	}
-	for _, tag := range []string{"v1.1.0", "v1.2.0"} {
-		entry := archiveEntry{packageCollector, tag, tar.TypeReg, 0755}
-		if err := f.apply(releaseFixture(t, tag, false, entry)); err != nil {
-			t.Fatal(err)
-		}
-		data, err := os.ReadFile(link)
-		if err != nil || string(data) != tag {
-			t.Fatalf("collector via PATH link = %q, %v, want %s", data, err, tag)
-		}
-	}
-	if err := os.Remove(link); err != nil {
+	link := filepath.Join(filepath.Dir(f.store.link), legacyCollector)
+	if err := os.Symlink(filepath.Join(f.store.root, "current", "bin", legacyCollector), link); err != nil {
 		t.Fatal(err)
 	}
-	if f.store.linkReady() {
-		t.Fatal("missing collector link reported ready")
+	if err := f.apply(releaseFixture(t, "v1.1.0", false)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(link); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("legacy collector link remains: %v", err)
+	}
+	// A user-installed collector is not Manager's to remove.
+	if err := os.WriteFile(link, []byte("user"), 0755); err != nil {
+		t.Fatal(err)
 	}
 	if err := f.apply(releaseFixture(t, "v1.2.0", false)); err != nil {
 		t.Fatal(err)
 	}
-	if !f.store.linkReady() {
-		t.Fatal("collector link was not repaired")
-	}
-	if err := f.store.locked(func(s distributionStore) error { return s.rollback() }); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(link)
-	if err != nil || string(data) != "v1.1.0" {
-		t.Fatalf("collector after rollback = %q, %v", data, err)
+	if data, err := os.ReadFile(link); err != nil || string(data) != "user" {
+		t.Fatalf("user collector = %q, %v", data, err)
 	}
 }
 
