@@ -1,21 +1,2 @@
 /dist/
 /lumiqo-manager
-
-# Local documentation
-*.md
-*.rst
-*.adoc
-*.pdf
-*.doc
-*.docx
-*.odt
-*.ppt
-*.pptx
-*.xls
-*.xlsx
-docs/
-doc/
-documents/
-
-# Distribution and reconciliation reference
-!/README.md
