@@ -7,10 +7,12 @@ lifecycle interface and dispatches every call as the `lumiqo` service account.
 
 ## Clean installation
 
-Use Ubuntu 24.04 with systemd and an existing `lumiqo` account. Prepare the
-Worker's credentials and `~lumiqo/.config/lumiqot/worker.json` before enabling
-the Worker. Use an absolute `state_dir` outside the package tree. The package
-can be installed before this configuration:
+Use Ubuntu 24.04 with systemd and an existing `lumiqo` account.
+The Linux package starts Worker by default. A fresh installation creates
+`~lumiqo/.config/lumiqot/worker.json` with no execution profiles. Managed Gitea
+setup requires Docker and can finish after Worker starts. Check its status with
+`lumiqot service status gitea`. Configure AI credentials before adding profiles.
+Keep a custom `state_dir` outside the package tree and use an absolute path.
 
 ```sh
 lumiqo-manager reconcile --plan
@@ -25,8 +27,8 @@ also restores previously installed recommended environment components.
 journaled recovery, and planned actions without changing persistent state.
 Reconcile apply performs distribution release discovery and live health checks.
 Use `status` or `services` for live lifecycle state. Reconciliation converges a temporarily drained or stopped service to
-its saved preference. Run `lumiqot service enable worker` in the `lumiqo`
-user session after configuring the Worker. Automatic updates and explicit
+its saved preference. Run `lumiqot profile list` in the `lumiqo`
+user session to inspect the running Worker. Automatic updates and explicit
 reconciliation work with the Worker disabled.
 
 Manager provisions `gh` from the signed GitHub CLI apt repository at
