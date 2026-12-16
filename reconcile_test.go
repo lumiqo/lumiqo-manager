@@ -125,7 +125,7 @@ func TestReconcilePlanCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var report reconcileReport
-	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || len(report.Components) != 10 || len(report.Applied) != 0 {
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || len(report.Components) != 12 || len(report.Applied) != 0 {
 		t.Fatalf("unexpected plan %q, err = %v", stdout.String(), err)
 	}
 	if diff := report.Components[1]; diff.Name != "gcloud" || diff.Policy != "required" || diff.Action != "install" {
@@ -137,10 +137,16 @@ func TestReconcilePlanCLI(t *testing.T) {
 	if diff := report.Components[3]; diff.Name != "environment" || diff.Policy != "required" {
 		t.Fatalf("Pi's runtime environment must be required: %+v", diff)
 	}
-	if diff := report.Components[6]; diff.Name != "pi" || diff.Policy != "required" || diff.TargetVersion != piTargetVersion {
+	if diff := report.Components[6]; diff.Name != "local-bin-path" || diff.Policy != "required" {
+		t.Fatalf("unexpected ~/.local/bin component in plan: %+v", diff)
+	}
+	if diff := report.Components[7]; diff.Name != "claude" || diff.Policy != "required" || diff.TargetVersion != claudeTargetVersion {
+		t.Fatalf("unexpected Claude Code component in plan: %+v", diff)
+	}
+	if diff := report.Components[8]; diff.Name != "pi" || diff.Policy != "required" || diff.TargetVersion != piTargetVersion {
 		t.Fatalf("unexpected pi component in plan: %+v", diff)
 	}
-	if diff := report.Components[7]; diff.Name != "playwright" || diff.Policy != "required" || diff.TargetVersion != playwrightTargetVersion {
+	if diff := report.Components[9]; diff.Name != "playwright" || diff.Policy != "required" || diff.TargetVersion != playwrightTargetVersion {
 		t.Fatalf("unexpected Playwright component in plan: %+v", diff)
 	}
 	if diff := report.Components[5]; diff.Name != "hf" || diff.Policy != "required" {
@@ -148,7 +154,7 @@ func TestReconcilePlanCLI(t *testing.T) {
 	}
 	// applyComponents follows plan order: Docker must be provisioned before
 	// distribution installation starts the user manager and Worker.
-	if report.Components[4].Name != "docker" || report.Components[5].Name != "hf" || report.Components[6].Name != "pi" || report.Components[8].Name != "distribution" {
+	if report.Components[4].Name != "docker" || report.Components[5].Name != "hf" || report.Components[8].Name != "pi" || report.Components[10].Name != "distribution" {
 		t.Fatalf("Docker must precede distribution installation: %+v", report.Components)
 	}
 	for _, args := range [][]string{{}, {"--plan", "--apply"}, {"--plan", "--restore"}, {"--restore"}} {
@@ -165,7 +171,7 @@ func TestReconcileEnvironmentOnlyPlanCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var report reconcileReport
-	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || len(report.Components) != 9 {
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil || len(report.Components) != 11 {
 		t.Fatalf("unexpected environment plan %q, err = %v", stdout.String(), err)
 	}
 	foundDocker := false

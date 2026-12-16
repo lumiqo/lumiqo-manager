@@ -196,6 +196,7 @@ versions are excluded. The npm `latest` tag also caps eligible versions.
 | Playwright | Stable, 7 days | npm publication time and tarball integrity, checked against `playwright/package-lock.json`. The locked package pins the Chromium build, which Playwright downloads from its CDN over HTTPS without a separate digest. |
 | Managed Python | Fixed patch version for the hf venv | The pinned uv release's managed Python catalog supplies the build, hashes and download URLs. uv checks the selected build. |
 | Docker Engine, Compose and Buildx | Manual upgrades through Manager's existing Docker command | Signed Docker APT repository. Host APT policy can still install updates. |
+| Claude Code | Manual. The lock is only the initial release; Claude Code updates itself afterwards. | Official release `manifest.json` SHA-256 for both architectures, checked on download |
 
 The bootstrap lock preserves the previously adopted versions, including Pi
 1.8.0 from #7. Waiting periods govern future selections. System APT packages,
@@ -288,6 +289,42 @@ Credentials and model caches use the invoking user's normal Hugging Face
 configuration and remain outside this managed payload. Manager does not log in
 automatically. An existing unmanaged `/usr/local/bin/hf` is reported as a
 conflict and is not overwritten.
+
+## Claude Code and `~/.local/bin`
+
+`local-bin-path` and `claude` are required components installed by both
+`reconcile --apply` and `reconcile --apply --environment-only`, before the
+distribution so that Worker can start Claude profiles.
+
+`local-bin-path` creates `~lumiqo/.local/bin` and puts it on PATH. Ubuntu's
+default `~/.profile` adds the directory only when it exists at login, and
+non-login shells, such as agent shells, never read that file. Manager inserts
+a marked block at the top of `~lumiqo/.bashrc` and `~lumiqo/.profile`, ahead
+of the interactive guard, and leaves the rest of the files unchanged. The
+block adds the directory once. Remove the block to opt out; the next apply
+adds it again. Systemd user services already include `~/.local/bin`.
+
+`claude` installs Claude Code in the official native layout: the release in
+`~lumiqo/.local/share/claude/versions/VERSION` and `~lumiqo/.local/bin/claude`
+linked to it. When the command is missing or does not start, Manager downloads
+the locked release for the host architecture, checks its SHA-256 from the lock,
+runs `--version` as `lumiqo`, and switches the link as that user. Any working
+installation is ready: Claude Code updates itself, so the plan reports the
+current version next to the locked one. A broken `claude` that is not a link
+into the versions directory blocks the component; move it aside.
+
+Sign in as the user who will run Claude Code. Worker Claude profiles on the
+host use this login. Docker profiles need a long-lived token: run
+`claude setup-token` and save the token alone in
+`~/.config/lumiqot/claude-oauth-token` with mode 0600.
+
+```sh
+lumiqo-manager auth --login claude
+lumiqo-manager auth
+```
+
+The auth report shows `claude` as `signed_in` or `signed_out` from
+`claude auth status`, which does not refresh the login.
 
 ## Pi coding agent
 

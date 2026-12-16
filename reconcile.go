@@ -112,6 +112,9 @@ func reconcile(apply, restore, environmentOnly bool, repo string, stdin io.Reade
 		// can start the user manager and Worker for the first time.
 		components = append(components, inspectDocker(false, stdin, stderr))
 		components = append(components, inspectHF(stderr))
+		// ~/.local/bin holds Claude Code and the Lumiqot helpers; put it on
+		// PATH before the first login and before Worker starts.
+		components = append(components, inspectLocalBin(stderr), inspectClaude(stderr))
 		pi := inspectPi(stderr)
 		// Check pi again against the runtime actually selected by apply.
 		pi.refresh = func() component {

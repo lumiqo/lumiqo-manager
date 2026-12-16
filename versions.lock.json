@@ -1,6 +1,22 @@
 {
   "schema": 1,
   "tools": {
+    "claude": {
+      "assets": {
+        "amd64": {
+          "sha256": "ae700e8ead0ca546017716bb07d708b13647de63e0cb9218eed14f3ec59139d6",
+          "url": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.345/linux-x64/claude"
+        },
+        "arm64": {
+          "sha256": "15c947b38f057fae24a172a02f236e5d08dab8377f2c7b152c41905f59975ac1",
+          "url": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.345/linux-arm64/claude"
+        }
+      },
+      "published_at": "2026-12-10T17:12:06Z",
+      "source": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.345/manifest.json",
+      "verification": "sha256",
+      "version": "2.1.345"
+    },
     "docker": {
       "source": "https://download.docker.com/linux/ubuntu",
       "verification": "apt-signed-repository"

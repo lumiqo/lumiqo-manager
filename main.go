@@ -33,7 +33,7 @@ const usage = `Usage: lumiqo-manager <command> [options]
                          Repair the environment and update installed components
                          --environment-only skips the Lumiqot distribution
   auth                   Report sign-in state for supported CLI tools
-  auth --login TOOL      Start interactive sign-in (gh, ntn, gcloud, codex, pi)
+  auth --login TOOL      Start interactive sign-in (gh, ntn, gcloud, codex, claude, pi)
   auth [--login pi] --provider PROVIDER
                          Check or sign in to a specific pi provider
   services               Report desired state, runtime status and health
@@ -196,7 +196,7 @@ func setupHostAPT(apply bool, stdin io.Reader, stderr io.Writer, extra ...string
 
 func installedTools() map[string]bool {
 	tools := map[string]bool{}
-	for _, name := range []string{"git", "gh", "ntn", "gcloud", "codex", "mise", "uv", "docker", "hf", "pi", "playwright", "node", "npm", "go", "gofmt", "duckdb", "nats", "nats-server"} {
+	for _, name := range []string{"git", "gh", "ntn", "gcloud", "codex", "claude", "mise", "uv", "docker", "hf", "pi", "playwright", "node", "npm", "go", "gofmt", "duckdb", "nats", "nats-server"} {
 		tools[name] = installed(name)
 	}
 	return tools
@@ -348,6 +348,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		if login == "pi" {
 			return piLogin(provider, stdin, stdout, stderr)
 		}
+		if login == "claude" {
+			if provider != "" {
+				return errors.New("--provider is only supported for pi")
+			}
+			return claudeLogin(stdin, stdout, stderr)
+		}
 		if login != "" {
 			if provider != "" {
 				return errors.New("--provider is only supported for pi")
@@ -359,7 +365,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 			}
 			return fmt.Errorf("unsupported sign-in tool %q", login)
 		}
-		states := map[string]string{"pi": piAuthState(provider)}
+		states := map[string]string{"pi": piAuthState(provider), "claude": claudeAuthState()}
 		for _, t := range authTools {
 			states[t.name] = authState(t)
 		}
