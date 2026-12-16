@@ -241,6 +241,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	case "status", "services", "doctor", "tools", "setup":
 		flags.Bool("json", false, "emit JSON (default)")
 	}
+	var ignoreActiveMismatch bool
 	var login, provider, archiveVersion, archiveHash string
 	var apply, plan, restore, environmentOnly bool
 	switch command {
@@ -258,9 +259,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		flags.StringVar(&provider, "provider", "", "select a pi provider")
 	case "install":
 		flags.StringVar(&archiveVersion, "archive-version", "", "install a local archive from stdin with this version")
+		flags.BoolVar(&ignoreActiveMismatch, "ignore-active-mismatch", false, "allow SHA-256 mismatches in the active distribution during local archive installation")
 		flags.StringVar(&archiveHash, "archive-sha256", "", "expected SHA-256 of the local archive")
 		flags.Usage = func() {
-			fmt.Fprintln(stderr, "Usage: lumiqo-manager install {docker|nats} | install [--archive-version VERSION --archive-sha256 HASH] lumiqot-linux")
+			fmt.Fprintln(stderr, "Usage: lumiqo-manager install {docker|nats} | install [--archive-version VERSION --archive-sha256 HASH [--ignore-active-mismatch]] lumiqot-linux")
 		}
 	case "version", "rollback":
 	default:
@@ -276,11 +278,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		if flags.NArg() != 1 {
 			return errors.New("expected install docker, install nats or install lumiqot-linux")
 		}
-		if archiveVersion != "" || archiveHash != "" {
+		if archiveVersion != "" || archiveHash != "" || ignoreActiveMismatch {
 			if flags.Arg(0) != distributionRepo {
 				return errors.New("local archive requires lumiqot-linux")
 			}
-			report, err := installLocalDistribution(archiveVersion, archiveHash, stdin)
+			report, err := installLocalDistribution(archiveVersion, archiveHash, stdin, ignoreActiveMismatch)
 			if err != nil {
 				return err
 			}

@@ -44,6 +44,8 @@ type packageTransaction struct {
 }
 
 type distributionStore struct {
+	// Only the outgoing installation may use modified files during lifecycle actions.
+	allowModifiedID  string
 	lock             *os.File
 	root, link, arch string
 	retain           int
@@ -518,8 +520,12 @@ func prepareUserManager() error {
 	return nil
 }
 
+func (s distributionStore) verifyActive(id string, cliOnly bool) error {
+	return verifyInstalledFiles(s.versionDir(id), packageVersion(id), s.arch, cliOnly, id != "" && id == s.allowModifiedID)
+}
+
 func (s distributionStore) runCLI(id, action string, seconds int) ([]byte, error) {
-	if err := verifyDistribution(s.versionDir(id), packageVersion(id), s.arch, true); err != nil {
+	if err := s.verifyActive(id, true); err != nil {
 		return nil, err
 	}
 	account, err := userManager()

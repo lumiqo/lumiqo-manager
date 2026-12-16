@@ -537,3 +537,52 @@ func TestDistributionOfflineReportSkipsLiveHealth(t *testing.T) {
 		t.Fatalf("live report did not check lifecycle: %+v, %v (%v)", live, f.calls, err)
 	}
 }
+
+func TestModifiedActiveDistribution(t *testing.T) {
+	s := distributionStore{root: t.TempDir(), arch: "amd64"}
+	const current = "v1.2.0-12345"
+	const other = "v1.2.0-67890"
+	for _, id := range []string{current, other} {
+		root := s.versionDir(id)
+		if err := os.MkdirAll(root, 0755); err != nil {
+			t.Fatal(err)
+		}
+		data := makeArchive(t, testManifest("v1.2.0"), validEntries)
+		if err := extractDistribution(bytes.NewReader(data), root, "v1.2.0", "amd64"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, packageCLI), []byte("modified"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s.verifyActive(current, false) == nil {
+		t.Fatal("default allowed mismatch")
+	}
+	s.allowModifiedID = current
+	for _, cliOnly := range []bool{false, true} {
+		if err := s.verifyActive(current, cliOnly); err != nil {
+			t.Fatal(err)
+		}
+		if s.verifyActive(other, cliOnly) == nil {
+			t.Fatal("exception applied to another installation")
+		}
+	}
+	if verifyDistribution(s.versionDir(current), "v1.2.0", s.arch, false) == nil {
+		t.Fatal("accepted for rollback")
+	}
+	if err := os.Remove(filepath.Join(s.versionDir(current), "resources/example.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if s.verifyActive(current, false) == nil {
+		t.Fatal("ignored missing file")
+	}
+}
+
+func TestIgnoreActiveMismatchRequiresLocalArchive(t *testing.T) {
+	for _, component := range []string{"docker", "nats", "lumiqot-linux"} {
+		err := run([]string{"install", "--ignore-active-mismatch", component}, strings.NewReader(""), io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "local archive requires") {
+			t.Fatalf("%s: %v", component, err)
+		}
+	}
+}

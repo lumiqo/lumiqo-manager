@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-func installLocalDistribution(tag, digest string, archive io.Reader) (distributionReport, error) {
+func installLocalDistribution(tag, digest string, archive io.Reader, ignoreActiveMismatch bool) (distributionReport, error) {
 	var report distributionReport
 	sum, err := hex.DecodeString(digest)
 	if !stableDistributionTag.MatchString(tag) || err != nil || len(sum) != 32 {
@@ -44,7 +44,10 @@ func installLocalDistribution(tag, digest string, archive io.Reader) (distributi
 			return err
 		}
 		if current != "" {
-			if err := verifyDistribution(store.versionDir(current), packageVersion(current), store.arch, false); err != nil {
+			if ignoreActiveMismatch {
+				store.allowModifiedID = current
+			}
+			if err := store.verifyActive(current, false); err != nil {
 				return fmt.Errorf("cannot verify the active package for rollback: %w", err)
 			}
 			if _, phase, err := store.lifecycleStatus(current); err != nil || !lifecycleReady(phase) {

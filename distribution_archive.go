@@ -203,6 +203,10 @@ func writePayload(root, name string, mode fs.FileMode, data io.Reader, expected 
 }
 
 func verifyDistribution(root, version, arch string, cliOnly bool) error {
+	return verifyInstalledFiles(root, version, arch, cliOnly, false)
+}
+
+func verifyInstalledFiles(root, version, arch string, cliOnly, ignoreMismatch bool) error {
 	info, err := os.Lstat(root)
 	if err != nil {
 		return err
@@ -245,7 +249,14 @@ func verifyDistribution(root, version, arch string, cliOnly bool) error {
 		if err != nil {
 			return err
 		}
-		if n > maxPayload || hex.EncodeToString(hash.Sum(nil)) != entry.SHA256 {
+		if n > maxPayload {
+			return fmt.Errorf("oversized installed file %s", entry.Path)
+		}
+		if hex.EncodeToString(hash.Sum(nil)) != entry.SHA256 {
+			if ignoreMismatch {
+				fmt.Fprintf(os.Stderr, "warning: ignoring active SHA-256 mismatch for %q\n", entry.Path)
+				return nil
+			}
 			return fmt.Errorf("installed SHA-256 mismatch for %s", entry.Path)
 		}
 		return nil

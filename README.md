@@ -61,6 +61,12 @@ inspect or provision host components, including Docker, without inspecting or
 updating the Lumiqot distribution. Test deployment uses this mode before installing
 its local archive so a published release cannot replace the test package.
 
+For local archive installs only, add `--ignore-active-mismatch` before
+`lumiqot-linux` to allow SHA-256 mismatches in the outgoing installation.
+Use this only for trusted changes. Manager still runs the outgoing CLI for
+lifecycle operations. A modified installation cannot become the next rollback
+target. The incoming archive and service readiness checks remain mandatory.
+
 The Linux distribution renders `ENVIRONMENT.md`; Manager supplies runtime
 policy metadata and installs tools, without generating user documentation.
 
