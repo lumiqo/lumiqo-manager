@@ -197,6 +197,7 @@ versions are excluded. The npm `latest` tag also caps eligible versions.
 | Managed Python | Fixed patch version for the hf venv | The pinned uv release's managed Python catalog supplies the build, hashes and download URLs. uv checks the selected build. |
 | Docker Engine, Compose and Buildx | Manual upgrades through Manager's existing Docker command | Signed Docker APT repository. Host APT policy can still install updates. |
 | Claude Code | Manual. The lock is only the initial release; Claude Code updates itself afterwards. | Official release `manifest.json` SHA-256 for both architectures, checked on download |
+| Codex | Manual. The lock is only the initial release; Codex updates itself afterwards. | GitHub Releases SHA-256 asset digests of the standalone package for both architectures, checked on download |
 
 The bootstrap lock preserves the previously adopted versions, including Pi
 1.8.0 from #7. Waiting periods govern future selections. System APT packages,
@@ -290,11 +291,11 @@ configuration and remain outside this managed payload. Manager does not log in
 automatically. An existing unmanaged `/usr/local/bin/hf` is reported as a
 conflict and is not overwritten.
 
-## Claude Code and `~/.local/bin`
+## Claude Code, Codex and `~/.local/bin`
 
-`local-bin-path` and `claude` are required components installed by both
+`local-bin-path`, `claude` and `codex` are required components installed by both
 `reconcile --apply` and `reconcile --apply --environment-only`, before the
-distribution so that Worker can start Claude profiles.
+distribution so that Worker can start Claude and Codex profiles.
 
 `local-bin-path` creates `~lumiqo/.local/bin` and puts it on PATH. Ubuntu's
 default `~/.profile` adds the directory only when it exists at login, and
@@ -325,6 +326,22 @@ lumiqo-manager auth
 
 The auth report shows `claude` as `signed_in` or `signed_out` from
 `claude auth status`, which does not refresh the login.
+
+`codex` installs Codex in the layout of the official standalone installer:
+the release unpacked in
+`~lumiqo/.codex/packages/standalone/releases/VERSION-TARGET`, a `current` link
+to it, and `~lumiqo/.local/bin/codex` linked to `current/bin/codex`. When the
+command is missing or does not start, Manager downloads the locked package for
+the host architecture, checks its SHA-256 from the lock, and, as `lumiqo` and
+under the installer's `install.lock`, unpacks it, checks `--version` and
+switches the links. Any working installation is ready: Codex updates itself
+through its official installer, so the plan reports the current version next
+to the locked one. A broken `codex` that is not a link into the standalone
+directory blocks the component; move it aside.
+
+```sh
+lumiqo-manager auth --login codex
+```
 
 ## Pi coding agent
 

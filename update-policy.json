@@ -21,6 +21,7 @@
     "playwright": {"mode": "auto", "source": "npm", "package": "playwright"},
     "python": {"mode": "fixed", "version": "3.13.18", "source": "uv-managed", "package": "astral-sh/python-build-standalone", "catalog": "https://raw.githubusercontent.com/astral-sh/uv/{version}/crates/uv-python-managed/download-metadata.json"},
     "claude": {"mode": "manual", "source": "claude-code-releases"},
+    "codex": {"mode": "manual", "source": "github", "package": "openai/codex"},
     "docker": {"mode": "manual", "source": "apt"}
   },
   "security_exceptions": {}

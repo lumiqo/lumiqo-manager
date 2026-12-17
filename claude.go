@@ -99,23 +99,8 @@ func installClaude(link, versions string, stderr io.Writer) error {
 	}
 	defer os.RemoveAll(scratch)
 	binary := filepath.Join(scratch, "claude")
-	download := exec.Command("/usr/bin/curl", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
-		"--retry", "2", "--connect-timeout", "15", "--max-time", "900", "--output", binary, url)
-	download.Stderr = stderr
-	if err := download.Run(); err != nil {
-		return fmt.Errorf("download Claude Code: %w", err)
-	}
-	file, err := os.Open(binary)
-	if err != nil {
+	if err := downloadVerified("Claude Code", url, digest, binary, stderr); err != nil {
 		return err
-	}
-	hash := sha256.New()
-	_, err = io.Copy(hash, file)
-	if err := errors.Join(err, file.Close()); err != nil {
-		return err
-	}
-	if fmt.Sprintf("%x", hash.Sum(nil)) != digest {
-		return errors.New("SHA-256 mismatch for Claude Code")
 	}
 	// The service user copies the verified binary into its own home.
 	if err := errors.Join(os.Chmod(binary, 0755), os.Chmod(scratch, 0755)); err != nil {
@@ -138,6 +123,29 @@ mv -Tf -- "$3.tmp" "$3"
 	}
 	if _, ok := claudeVersion(link); !ok {
 		return errors.New("installed Claude Code does not start")
+	}
+	return nil
+}
+
+// downloadVerified downloads url to path and checks its locked SHA-256.
+func downloadVerified(label, url, digest, path string, stderr io.Writer) error {
+	download := exec.Command("/usr/bin/curl", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
+		"--retry", "2", "--connect-timeout", "15", "--max-time", "900", "--output", path, url)
+	download.Stderr = stderr
+	if err := download.Run(); err != nil {
+		return fmt.Errorf("download %s: %w", label, err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	hash := sha256.New()
+	_, err = io.Copy(hash, file)
+	if err := errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	if fmt.Sprintf("%x", hash.Sum(nil)) != digest {
+		return fmt.Errorf("SHA-256 mismatch for %s", label)
 	}
 	return nil
 }

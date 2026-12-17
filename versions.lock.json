@@ -17,6 +17,22 @@
       "verification": "sha256",
       "version": "2.1.345"
     },
+    "codex": {
+      "assets": {
+        "amd64": {
+          "sha256": "385ad23ba6e5c83fecd3dba8e01f03b1aa3f86d183e0828a0e7af8699f0db850",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.177.3/codex-package-x86_64-unknown-linux-musl.tar.gz"
+        },
+        "arm64": {
+          "sha256": "a2cc80cb84f729216d0c52304acb358cde6f0899b15306bbc81e995ecee55002",
+          "url": "https://github.com/openai/codex/releases/download/rust-v0.177.3/codex-package-aarch64-unknown-linux-musl.tar.gz"
+        }
+      },
+      "published_at": "2026-12-11T23:26:08Z",
+      "source": "https://github.com/openai/codex/releases/tag/rust-v0.177.3",
+      "verification": "sha256",
+      "version": "0.177.3"
+    },
     "docker": {
       "source": "https://download.docker.com/linux/ubuntu",
       "verification": "apt-signed-repository"
