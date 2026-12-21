@@ -69,7 +69,7 @@ func TestLocalBinPath(t *testing.T) {
 	if err := os.WriteFile(bashrc, []byte(original), 0640); err != nil {
 		t.Fatal(err)
 	}
-	c := inspectLocalBinAt(dir, []string{bashrc, profile}, io.Discard)
+	c := inspectLocalBinAt(home, io.Discard)
 	if c.present || c.ready {
 		t.Fatalf("fresh home: %+v", c)
 	}
@@ -78,8 +78,18 @@ func TestLocalBinPath(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if c := inspectLocalBinAt(dir, []string{bashrc, profile}, io.Discard); !c.present || !c.ready {
+	if c := inspectLocalBinAt(home, io.Discard); !c.present || !c.ready {
 		t.Fatalf("after install: %+v", c)
+	}
+	envFile := filepath.Join(home, ".config/environment.d/99-lumiqo-manager.conf")
+	if data, err := os.ReadFile(envFile); err != nil || string(data) != "PATH=${HOME}/.local/bin:${PATH}\n" {
+		t.Fatalf("environment.d = %q, %v", data, err)
+	}
+	if err := os.Remove(envFile); err != nil {
+		t.Fatal(err)
+	}
+	if inspectLocalBinAt(home, io.Discard).ready {
+		t.Fatal("missing environment.d file reported ready")
 	}
 	data, _ := os.ReadFile(bashrc)
 	if !strings.HasPrefix(string(data), localBinBlock) || !strings.HasSuffix(string(data), original) || strings.Count(string(data), localBinBegin) != 1 {

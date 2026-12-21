@@ -303,7 +303,12 @@ non-login shells, such as agent shells, never read that file. Manager inserts
 a marked block at the top of `~lumiqo/.bashrc` and `~lumiqo/.profile`, ahead
 of the interactive guard, and leaves the rest of the files unchanged. The
 block adds the directory once. Remove the block to opt out; the next apply
-adds it again. Systemd user services already include `~/.local/bin`.
+adds it again. Manager also writes
+`~/.config/environment.d/99-lumiqo-manager.conf` after Ubuntu's
+`99-environment.conf` in load order and reloads the running user manager
+when its bus is available. Newly started user services inherit this PATH
+unless they set their own. Running services keep their existing environment
+until restarted.
 
 `claude` installs Claude Code in the official native layout: the release in
 `~lumiqo/.local/share/claude/versions/VERSION` and `~lumiqo/.local/bin/claude`

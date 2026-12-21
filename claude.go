@@ -164,16 +164,33 @@ esac
 `
 )
 
-var localBinFiles = []string{serviceHome + "/.bashrc", serviceHome + "/.profile"}
+// Sort after Ubuntu's 99-environment.conf, which resets PATH.
+const localBinEnv = "PATH=${HOME}/.local/bin:${PATH}\n"
 
 func inspectLocalBin(stderr io.Writer) component {
-	return inspectLocalBinAt(serviceLocalBin, localBinFiles, stderr)
+	c := inspectLocalBinAt(serviceHome, stderr)
+	install := c.install
+	c.install = func() error {
+		if err := install(); err != nil {
+			return err
+		}
+		return asServiceUser("/bin/sh", "-ec", `
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+if [ -S "$XDG_RUNTIME_DIR/bus" ]; then
+    exec /usr/bin/systemctl --user daemon-reload
+fi`).Run()
+	}
+	return c
 }
 
-func inspectLocalBinAt(dir string, files []string, stderr io.Writer) component {
+func inspectLocalBinAt(home string, stderr io.Writer) component {
+	dir := filepath.Join(home, ".local/bin")
+	files := []string{home + "/.bashrc", home + "/.profile"}
+	envFile := filepath.Join(home, ".config/environment.d/99-lumiqo-manager.conf")
 	info, err := os.Stat(dir)
 	c := component{name: "local-bin-path", policy: "required", present: err == nil && info.IsDir()}
-	c.ready = c.present
+	data, err := os.ReadFile(envFile)
+	c.ready = c.present && err == nil && string(data) == localBinEnv
 	for _, file := range files {
 		data, err := os.ReadFile(file)
 		if err != nil || !strings.Contains(string(data), localBinBegin) {
@@ -184,8 +201,14 @@ func inspectLocalBinAt(dir string, files []string, stderr io.Writer) component {
 		cmd := asServiceUser(append([]string{"/bin/sh", "-ec", `
 dir=$1
 block=$2
-shift 2
-mkdir -p -- "$dir"
+envFile=$3
+envContent=$4
+shift 4
+mkdir -p -- "$dir" "${envFile%/*}"
+tmp=$(mktemp "$envFile.XXXXXX")
+printf '%s' "$envContent" > "$tmp"
+chmod 0644 "$tmp"
+mv -fT -- "$tmp" "$envFile"
 for file; do
     if [ -f "$file" ] && grep -qF -- "$(printf '%s\n' "$block" | head -n 1)" "$file"; then
         continue
@@ -195,7 +218,7 @@ for file; do
     if [ -f "$file" ]; then chmod --reference="$file" -- "$tmp"; else chmod 0644 -- "$tmp"; fi
     mv -f -- "$tmp" "$file"
 done
-`, "sh", dir, strings.TrimSuffix(localBinBlock, "\n")}, files...)...)
+`, "sh", dir, strings.TrimSuffix(localBinBlock, "\n"), envFile, localBinEnv}, files...)...)
 		cmd.Stdout, cmd.Stderr = stderr, stderr
 		return cmd.Run()
 	}
