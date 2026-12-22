@@ -162,6 +162,10 @@ type fakeLifecycle struct {
 func newFakeLifecycle(t *testing.T) *fakeLifecycle {
 	t.Helper()
 	root := t.TempDir()
+	// TempDir may be group-writable under umask 0002, which the store rejects.
+	if err := os.Chmod(root, 0755); err != nil {
+		t.Fatal(err)
+	}
 	f := &fakeLifecycle{failures: map[string]error{}}
 	f.store = distributionStore{root: root, link: filepath.Join(root, "lumiqot"), arch: "amd64", retain: 2, call: f.call}
 	return f
