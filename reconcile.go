@@ -87,6 +87,11 @@ func reconcile(apply, restore, environmentOnly bool, repo string, stdin io.Reade
 		} else if len(gcloudMissing) == 0 {
 			gcloudAction = "repair"
 		}
+		gitPresent, gitAction := len(missingAptPackages([]string{"git"})) == 0, "install"
+		gitIsReady := gitReady()
+		if gitIsReady {
+			gitAction = "update"
+		}
 		_, envErr := os.Stat(environmentRoot + "/current")
 		envReady := managedEnvironmentReady()
 		hushLogin, hushErr := os.Stat(hushLoginPath)
@@ -97,6 +102,9 @@ func reconcile(apply, restore, environmentOnly bool, repo string, stdin io.Reade
 			}},
 			{name: "gcloud", policy: "required", present: len(gcloudMissing) == 0, ready: gcloudReady, action: gcloudAction, missingPackages: gcloudMissing, install: func() error {
 				return installGoogleCloudCLI(stdin, stderr)
+			}},
+			{name: "git", policy: "required", present: gitPresent, ready: gitIsReady, action: gitAction, install: func() error {
+				return installGit(stdin, stderr)
 			}},
 			{name: "hushlogin", policy: "required", present: hushErr == nil, ready: hushErr == nil && hushLogin.Mode().IsRegular(), install: func() error {
 				cmd := exec.Command("/usr/sbin/runuser", "-u", "lumiqo", "--", "/bin/sh", "-ec",

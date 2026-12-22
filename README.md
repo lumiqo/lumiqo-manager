@@ -41,6 +41,13 @@ Manager installs Google Cloud CLI (`gcloud`) from Google's signed
 `setup --apply` or `reconcile --apply` refreshes the package index and
 installs the latest available `google-cloud-cli` package.
 
+Manager installs Git 2.54 or newer from the Git maintainers' signed PPA
+(`ppa:git-core/ppa`), because Ubuntu 24.04 ships 2.43 and Lumiqot defines hooks in
+the Git configuration. The PPA's signing key is built into Manager. Unattended
+upgrades do not cover the PPA, so every `setup --apply` or `reconcile --apply`
+installs its latest `git`. If that update fails while the installed Git is new
+enough, Manager prints a warning and continues.
+
 Manager installs shared Node.js and Go from their upstream archives, checking
 the hashes in `versions.lock.json`. It also provisions mise for project use.
 The environment exposes `node`, `npm`, `npx`, `go`, and `gofmt` in
@@ -201,7 +208,7 @@ versions are excluded. The npm `latest` tag also caps eligible versions.
 
 The bootstrap lock preserves the previously adopted versions, including Pi
 1.8.0 from #7. Waiting periods govern future selections. System APT packages,
-`gh`, Google Cloud CLI and the Lumiqot Linux distribution keep their existing
+`gh`, Git, Google Cloud CLI and the Lumiqot Linux distribution keep their existing
 repository or release mechanisms. User-installed tools and per-project runtimes
 keep their own versions.
 

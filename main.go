@@ -156,8 +156,12 @@ func setup(apply bool, stdin io.Reader, stderr io.Writer, extra ...string) (any,
 		if err := installGoogleCloudCLI(stdin, stderr); err != nil {
 			return nil, err
 		}
+		if err := installGit(stdin, stderr); err != nil {
+			return nil, err
+		}
 	}
 	report["google_cloud_cli_ready"] = googleCloudCLIReady()
+	report["git_ready"] = gitReady()
 	return report, nil
 }
 
