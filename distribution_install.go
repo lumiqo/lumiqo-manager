@@ -23,6 +23,10 @@ const distributionRoot = "/opt/lumiqo/distribution"
 const distributionLink = "/usr/local/bin/lumiqot"
 const distributionUser = "lumiqo"
 
+// drainSeconds lets active Worker jobs run to their 7-hour timeout, plus five
+// minutes to publish their results, before the package is replaced.
+const drainSeconds = 7*60*60 + 5*60
+
 // legacyCollector is the PATH link earlier Manager versions published for
 // packages with Artifact Collector. It is removed when it points into a package.
 const legacyCollector = "artifact-collector"
@@ -256,7 +260,7 @@ func (s distributionStore) recover(state installation) error {
 		return fmt.Errorf("unexpected active installation %q during recovery", current)
 	}
 	if current == p.Target {
-		if err := s.action(p.Target, "drain", 900); err != nil {
+		if err := s.action(p.Target, "drain", drainSeconds); err != nil {
 			// A failed rollback must not leave the active candidate drained.
 			return errors.Join(err, s.start(p.Target))
 		}
@@ -305,7 +309,7 @@ func (s distributionStore) activate(state installation, old, target string, roll
 		return err
 	}
 	if old != "" {
-		if err := s.action(old, "drain", 900); err != nil {
+		if err := s.action(old, "drain", drainSeconds); err != nil {
 			return s.fail(state, err)
 		}
 		state.Pending.Phase = "stop"
