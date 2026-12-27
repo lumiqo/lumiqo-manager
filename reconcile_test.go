@@ -200,3 +200,18 @@ func TestReconcileEnvironmentOnlyPlanCLI(t *testing.T) {
 		t.Fatal("required Docker or NATS missing from environment plan")
 	}
 }
+
+func TestReconcileKeepsReadyComponentWhenUpdateFails(t *testing.T) {
+	updated := false
+	components := []component{
+		{name: "gcloud", policy: "required", present: true, ready: true, action: "update",
+			install: func() error { return errors.New("source unreachable") }},
+		{name: "git", policy: "required", present: true, ready: true, action: "update",
+			install: func() error { updated = true; return nil }},
+	}
+	history := installedComponents{}
+	report, err := applyComponents(planComponents(components, history, false), components, history, func() error { return nil })
+	if err != nil || !updated || !reflect.DeepEqual(report.Applied, []string{"git"}) || len(report.Components[0].Warnings) != 1 {
+		t.Fatalf("report=%+v updated=%v err=%v", report, updated, err)
+	}
+}

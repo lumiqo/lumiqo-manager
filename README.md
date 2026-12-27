@@ -69,10 +69,12 @@ updating the Lumiqot distribution. Test deployment uses this mode before install
 its local archive so a published release cannot replace the test package.
 
 For local archive installs only, add `--ignore-active-mismatch` before
-`lumiqot-linux` to allow SHA-256 mismatches in the outgoing installation.
-Use this only for trusted changes. Manager still runs the outgoing CLI for
-lifecycle operations. A modified installation cannot become the next rollback
-target. The incoming archive and service readiness checks remain mandatory.
+`lumiqot-linux` to replace the outgoing installation whatever its state:
+modified, missing or extra files, unhealthy services, and an interrupted
+package transaction do not block the installation. Manager still runs the
+outgoing CLI to drain and stop services. A modified installation cannot become
+the next rollback target. The incoming archive's SHA-256 and the readiness of
+its services remain mandatory.
 
 The Linux distribution renders `ENVIRONMENT.md`; Manager supplies runtime
 policy metadata and installs tools, without generating user documentation.

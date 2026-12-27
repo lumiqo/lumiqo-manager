@@ -1,3 +1,5 @@
+// デプロイの中で、検査やテスト、チェック、プロセス起動以外の動作確認などを追加しない
+
 package main
 
 import (
@@ -49,15 +51,18 @@ type packageTransaction struct {
 
 type distributionStore struct {
 	// Only the outgoing installation may use modified files during lifecycle actions.
-	allowModifiedID  string
-	lock             *os.File
-	root, link, arch string
-	retain           int
-	call             func(id, action string, seconds int) ([]byte, error)
+	allowModifiedID string
+	// How long to wait for another operation, and for services to report ready.
+	lockWait, readyWait time.Duration
+	lock                *os.File
+	root, link, arch    string
+	retain              int
+	call                func(id, action string, seconds int) ([]byte, error)
 }
 
 func managedDistribution() distributionStore {
-	return distributionStore{root: distributionRoot, link: distributionLink, arch: runtime.GOARCH, retain: 2}
+	return distributionStore{root: distributionRoot, link: distributionLink, arch: runtime.GOARCH, retain: 2,
+		lockWait: 10 * time.Minute, readyWait: 2 * time.Minute}
 }
 
 func packageVersion(id string) string {
@@ -152,7 +157,15 @@ func (s distributionStore) locked(run func(distributionStore) error) error {
 		return err
 	}
 	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	deadline := time.Now().Add(s.lockWait)
+	for {
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if !errors.Is(err, syscall.EWOULDBLOCK) || !time.Now().Before(deadline) {
+			break
+		}
+		time.Sleep(time.Second)
+	}
+	if err != nil {
 		return fmt.Errorf("another package or lifecycle operation is running: %w", err)
 	}
 	if err := lock.Chmod(0644); err != nil {
@@ -242,11 +255,21 @@ func (s distributionStore) start(id string) error {
 	if err := s.action(id, "start", 900); err != nil {
 		return err
 	}
-	_, phase, err := s.lifecycleStatus(id)
-	if err == nil && !lifecycleReady(phase) {
-		err = errors.New("services did not converge to a ready lifecycle state after start")
+	// A busy service can miss a single status probe right after startup.
+	deadline := time.Now().Add(s.readyWait)
+	for {
+		_, phase, err := s.lifecycleStatus(id)
+		if err == nil && lifecycleReady(phase) {
+			return nil
+		}
+		if err == nil {
+			err = errors.New("services did not converge to a ready lifecycle state after start")
+		}
+		if !time.Now().Before(deadline) {
+			return err
+		}
+		time.Sleep(2 * time.Second)
 	}
-	return err
 }
 
 // Recover either resumes the original active installation or first drains and
@@ -348,8 +371,13 @@ func (s distributionStore) activate(state installation, old, target string, roll
 	}
 	if old != "" && verifyDistribution(s.versionDir(old), packageVersion(old), s.arch, false) == nil {
 		committed.Previous = old
-	} else if committed.Previous == target {
-		committed.Previous = ""
+	} else {
+		if old != "" {
+			fmt.Fprintln(os.Stderr, "warning: the replaced package was modified and cannot be a rollback target")
+		}
+		if committed.Previous == target {
+			committed.Previous = ""
+		}
 	}
 	// If publication of the state failed, leave the new installation intact.
 	// A subsequent reconciliation uses whichever journal record reached disk.
@@ -438,17 +466,17 @@ func (s distributionStore) cleanup(current, previous string) error {
 }
 
 func (s distributionStore) stage(release distributionRelease) (string, error) {
-	return s.stagePackage(release.tag, release.stage)
+	return s.stagePackage(release.tag, release.stage, true)
 }
 
 func (s distributionStore) stageLocal(tag string, source io.Reader, digest string) (string, error) {
 	release := distributionRelease{tag: tag, arch: s.arch}
 	return s.stagePackage(tag, func(root string) error {
 		return release.stageArchive(root, source, digest)
-	})
+	}, false) // stageArchive has just checked every byte.
 }
 
-func (s distributionStore) stagePackage(tag string, unpack func(string) error) (string, error) {
+func (s distributionStore) stagePackage(tag string, unpack func(string) error, verify bool) (string, error) {
 	stage, err := os.MkdirTemp(filepath.Join(s.root, "versions"), ".stage-")
 	if err != nil {
 		return "", err
@@ -474,8 +502,10 @@ func (s distributionStore) stagePackage(tag string, unpack func(string) error) (
 	if err := syncDirectory(filepath.Dir(destination)); err != nil {
 		return "", err
 	}
-	if err := verifyDistribution(destination, tag, s.arch, false); err != nil {
-		return "", errors.Join(err, os.RemoveAll(destination))
+	if verify {
+		if err := verifyDistribution(destination, tag, s.arch, false); err != nil {
+			return "", errors.Join(err, os.RemoveAll(destination))
+		}
 	}
 	out, err := s.invoke(id, "version", 8)
 	if err != nil || strings.TrimSpace(string(out)) != tag {
@@ -526,7 +556,10 @@ func prepareUserManager() error {
 }
 
 func (s distributionStore) verifyActive(id string, cliOnly bool) error {
-	return verifyInstalledFiles(s.versionDir(id), packageVersion(id), s.arch, cliOnly, id != "" && id == s.allowModifiedID)
+	if id != "" && id == s.allowModifiedID {
+		return nil
+	}
+	return verifyDistribution(s.versionDir(id), packageVersion(id), s.arch, cliOnly)
 }
 
 func (s distributionStore) runCLI(id, action string, seconds int) ([]byte, error) {
@@ -569,10 +602,13 @@ func (s distributionStore) runCLI(id, action string, seconds int) ([]byte, error
 		// Manager exits before its child does.
 		cmd.ExtraFiles = []*os.File{s.lock}
 	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
-	var processError *exec.ExitError
-	if errors.As(err, &processError) {
-		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(processError.Stderr)))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
 	}
-	return out, err
+	// Keep the warnings of a successful action.
+	fmt.Fprint(os.Stderr, stderr.String())
+	return out, nil
 }

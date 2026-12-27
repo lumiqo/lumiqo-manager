@@ -206,6 +206,14 @@ func applyComponents(report reconcileReport, components []component, history ins
 			return report, fmt.Errorf("reconcile %s: %s", c.name, detail)
 		case "install", "repair", "update", "recover":
 			if err := c.install(); err != nil {
+				if c.ready {
+					// A failed update leaves a working component in place and
+					// must not block the other components.
+					warning := fmt.Sprintf("update failed, keeping the installed version: %v", err)
+					fmt.Fprintf(os.Stderr, "warning: %s: %s\n", c.name, warning)
+					report.Components[i].Warnings = append(report.Components[i].Warnings, warning)
+					break
+				}
 				return report, fmt.Errorf("reconcile %s: %w", c.name, err)
 			}
 			report.Applied = append(report.Applied, c.name)

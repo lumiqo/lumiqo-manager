@@ -21,10 +21,10 @@ import (
 const (
 	manifestName = "manifest.json"
 	packageCLI   = "bin/lumiqot"
-	maxArchive   = 128 << 20
-	maxPayload   = 512 << 20
-	maxManifest  = 1 << 20
-	maxEntries   = 4096
+	maxArchive   = 512 << 20
+	maxPayload   = 2 << 30
+	maxManifest  = 8 << 20
+	maxEntries   = 32768
 )
 
 const lifecycleProtocol = 2
@@ -203,10 +203,6 @@ func writePayload(root, name string, mode fs.FileMode, data io.Reader, expected 
 }
 
 func verifyDistribution(root, version, arch string, cliOnly bool) error {
-	return verifyInstalledFiles(root, version, arch, cliOnly, false)
-}
-
-func verifyInstalledFiles(root, version, arch string, cliOnly, ignoreMismatch bool) error {
 	info, err := os.Lstat(root)
 	if err != nil {
 		return err
@@ -253,10 +249,6 @@ func verifyInstalledFiles(root, version, arch string, cliOnly, ignoreMismatch bo
 			return fmt.Errorf("oversized installed file %s", entry.Path)
 		}
 		if hex.EncodeToString(hash.Sum(nil)) != entry.SHA256 {
-			if ignoreMismatch {
-				fmt.Fprintf(os.Stderr, "warning: ignoring active SHA-256 mismatch for %q\n", entry.Path)
-				return nil
-			}
 			return fmt.Errorf("installed SHA-256 mismatch for %s", entry.Path)
 		}
 		return nil

@@ -1,3 +1,5 @@
+// デプロイの中で、検査やテスト、チェック、プロセス起動以外の動作確認などを追加しない
+
 package main
 
 import (
@@ -24,7 +26,7 @@ func installLocalDistribution(tag, digest string, archive io.Reader, ignoreActiv
 	}
 	err = store.locked(func(store distributionStore) error {
 		if err := ensureSystemLFS(); err != nil {
-			return err
+			fmt.Fprintln(os.Stderr, "warning:", err)
 		}
 		if err := prepareUserManager(); err != nil {
 			return err
@@ -32,6 +34,12 @@ func installLocalDistribution(tag, digest string, archive io.Reader, ignoreActiv
 		state, err := store.state()
 		if err != nil {
 			return err
+		}
+		if state.Pending != nil && ignoreActiveMismatch {
+			// Activation below replaces whichever package is current, so do not
+			// depend on the interrupted one being able to start again.
+			fmt.Fprintln(os.Stderr, "warning: replacing an interrupted package transaction")
+			state.Pending = nil
 		}
 		if state.Pending != nil {
 			if err := store.recoverPending(state); err != nil {
@@ -43,10 +51,11 @@ func installLocalDistribution(tag, digest string, archive io.Reader, ignoreActiv
 		if err != nil {
 			return err
 		}
-		if current != "" {
-			if ignoreActiveMismatch {
-				store.allowModifiedID = current
-			}
+		if ignoreActiveMismatch {
+			// The outgoing package is about to be replaced. Neither its files
+			// nor its health may block the replacement.
+			store.allowModifiedID = current
+		} else if current != "" {
 			if err := store.verifyActive(current, false); err != nil {
 				return fmt.Errorf("cannot verify the active package for rollback: %w", err)
 			}

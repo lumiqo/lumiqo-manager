@@ -577,8 +577,8 @@ func TestModifiedActiveDistribution(t *testing.T) {
 	if err := os.Remove(filepath.Join(s.versionDir(current), "resources/example.txt")); err != nil {
 		t.Fatal(err)
 	}
-	if s.verifyActive(current, false) == nil {
-		t.Fatal("ignored missing file")
+	if err := s.verifyActive(current, false); err != nil {
+		t.Fatalf("missing file in the outgoing installation: %v", err)
 	}
 }
 
@@ -589,4 +589,38 @@ func TestIgnoreActiveMismatchRequiresLocalArchive(t *testing.T) {
 			t.Fatalf("%s: %v", component, err)
 		}
 	}
+}
+
+func TestLocalPackageReplacesUnrecoverableTransaction(t *testing.T) {
+	const tag = "v1.2.0"
+	f := newFakeLifecycle(t)
+	f.mustApply(t, "v1.0.0")
+	f.failures["v1.1.0 start"] = errors.New("candidate failed")
+	f.failures["v1.0.0 start"] = errors.New("rollback failed")
+	if err := f.apply(releaseFixture(t, "v1.1.0", false)); err == nil {
+		t.Fatal("expected failure")
+	}
+	data := makeArchive(t, testManifest(tag), validEntries)
+	err := f.store.locked(func(s distributionStore) error {
+		state, err := s.state()
+		if err != nil || state.Pending == nil {
+			return fmt.Errorf("state=%+v err=%v", state, err)
+		}
+		current, err := s.current()
+		if err != nil {
+			return err
+		}
+		target, err := s.stageLocal(tag, bytes.NewReader(data), fmt.Sprintf("%x", sha256.Sum256(data)))
+		if err != nil {
+			return err
+		}
+		state.Pending = nil
+		s.allowModifiedID = current
+		return s.activate(state, current, target, false)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.calls = nil
+	f.expect(t, tag)
 }
