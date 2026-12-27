@@ -548,7 +548,7 @@ systemd manager. The package CLI registers user units with stable paths through
 Under the update lock, Manager fetches the stable Linux release and verifies
 and stages the archive. Manager journals the transaction, calls the old CLI
 to drain for up to 7 hours and 5 minutes and stop for up to 120 seconds, and atomically
-changes `current`. Manager then calls the new CLI to start for up to 60 seconds
+changes `current`. Manager then calls the new CLI to start for up to 900 seconds
 and checks `status --json` before committing. Both a healthy enabled service
 and a stopped disabled service satisfy activation. An aborted drain or stop
 triggers convergence of the old package. On candidate failure, Manager

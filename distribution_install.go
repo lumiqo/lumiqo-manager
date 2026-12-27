@@ -238,7 +238,8 @@ func lifecycleReady(phase string) bool {
 }
 
 func (s distributionStore) start(id string) error {
-	if err := s.action(id, "start", 60); err != nil {
+	// Worker startup includes the initial provider sync.
+	if err := s.action(id, "start", 900); err != nil {
 		return err
 	}
 	_, phase, err := s.lifecycleStatus(id)
