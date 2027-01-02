@@ -13,6 +13,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -123,6 +124,10 @@ func inspectPi(stderr io.Writer) component {
 }
 
 func inspectPiAt(root, destination, runtimeBin string, stderr io.Writer) component {
+	return inspectPiWith(root, destination, runtimeBin, stderr, piSmoke)
+}
+
+func inspectPiWith(root, destination, runtimeBin string, stderr io.Writer, smoke func(entry, version string) bool) component {
 	conflicts, warnings := piPaths(root, destination, os.Getenv("PATH"), piServiceBin)
 	entry, version, revision := piRelease(root)
 	_, currentErr := os.Lstat(filepath.Join(root, "current"))
@@ -130,7 +135,7 @@ func inspectPiAt(root, destination, runtimeBin string, stderr io.Writer) compone
 	target := filepath.Join(root, "current/bin/pi")
 	c := component{name: "pi", policy: "required", present: currentErr == nil,
 		currentVersion: version, targetVersion: piTargetVersion, conflicts: conflicts, warnings: warnings}
-	healthy := len(conflicts) == 0 && revision == piRevision() && version == piTargetVersion && piSmoke(entry, version)
+	healthy := len(conflicts) == 0 && revision == piRevision() && version == piTargetVersion && smoke(entry, version)
 	switch {
 	case healthy:
 		if link == target {
@@ -153,8 +158,101 @@ func inspectPiAt(root, destination, runtimeBin string, stderr io.Writer) compone
 	return c
 }
 
+// piStatus reports pi for status reads. It reuses a recent successful smoke
+// test of the same release and runtime instead of starting pi five times.
 func piStatus() componentDifference {
+	smoke := func(entry, version string) bool {
+		return cachedPiSmoke(piSmokeCachePath(), entry, version, environmentBin, piSmoke)
+	}
+	return planComponents([]component{inspectPiWith(piRoot, piLink, environmentBin, io.Discard, smoke)}, nil, false).Components[0]
+}
+
+// piCheck reports pi after a fresh smoke test, for doctor.
+func piCheck() componentDifference {
 	return planComponents([]component{inspectPi(io.Discard)}, nil, false).Components[0]
+}
+
+const piSmokeCacheAge = 24 * time.Hour
+
+type piSmokeRecord struct {
+	Key        string    `json:"key"`
+	VerifiedAt time.Time `json:"verified_at"`
+}
+
+// piSmokeCachePath is per user: the smoke test runs as the caller or the service user.
+func piSmokeCachePath() string {
+	dir, err := os.UserCacheDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "lumiqo-manager", "pi-smoke.json")
+}
+
+// piSmokeKey identifies what the smoke test exercised: the release, its
+// recipe and the Node.js runtime that its launcher runs.
+func piSmokeKey(entry, version, runtimeBin string) string {
+	parts := []string{entry, version, piRevision()}
+	release := filepath.Dir(filepath.Dir(entry))
+	for _, path := range []string{entry, filepath.Join(release, ".complete"), filepath.Join(runtimeBin, "node")} {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return ""
+		}
+		info, err := os.Stat(resolved)
+		if err != nil {
+			return ""
+		}
+		parts = append(parts, resolved, info.ModTime().UTC().Format(time.RFC3339Nano), strconv.FormatInt(info.Size(), 10))
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return fmt.Sprintf("%x", sum)
+}
+
+// cachedPiSmoke runs smoke only when no recent success matches the release.
+// Failures are never cached, so a broken release is tested again next time.
+func cachedPiSmoke(cache, entry, version, runtimeBin string, smoke func(entry, version string) bool) bool {
+	if entry == "" || version == "" {
+		return false
+	}
+	key := piSmokeKey(entry, version, runtimeBin)
+	if cache == "" || key == "" {
+		return smoke(entry, version)
+	}
+	var record piSmokeRecord
+	if data, err := os.ReadFile(cache); err == nil && json.Unmarshal(data, &record) == nil &&
+		record.Key == key && time.Since(record.VerifiedAt) >= 0 && time.Since(record.VerifiedAt) < piSmokeCacheAge {
+		return true
+	}
+	if !smoke(entry, version) {
+		_ = os.Remove(cache)
+		return false
+	}
+	// A cache that cannot be written only costs the next status another smoke test.
+	_ = writePiSmokeRecord(cache, piSmokeRecord{Key: key, VerifiedAt: time.Now().UTC()})
+	return true
+}
+
+func writePiSmokeRecord(path string, record piSmokeRecord) error {
+	data, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".pi-smoke-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if _, err := file.Write(data); err != nil {
+		file.Close()
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
 }
 
 // piAgentDir is the Pi state directory that receives the default models.json.

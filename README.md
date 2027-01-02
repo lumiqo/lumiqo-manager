@@ -365,7 +365,11 @@ Pi is a required component. Both `reconcile --apply` and
 Reconciliation repairs a missing environment and checks Pi against the
 runtime selected by that apply. `tools list` includes Pi on the caller's PATH.
 `status`, `doctor`, and the reconcile plan show the managed release, pinned
-version, health, and conflicts.
+version, health, and conflicts. `doctor` and reconciliation always run the Pi
+smoke check. `status` reuses the caller's last successful check for up to 24
+hours, kept in `lumiqo-manager/pi-smoke.json` under the user cache directory,
+while the release, recipe, launcher and Node.js runtime stay unchanged. It never
+reuses a failed check.
 
 Manager synchronizes the `@earendil-works/pi-coding-agent` version in
 `versions.lock.json` with `pi/package.json` and `pi/package-lock.json`.

@@ -282,3 +282,72 @@ func TestPiDefaultModels(t *testing.T) {
 		t.Fatalf("unexpected default model: %+v", m)
 	}
 }
+
+func TestCachedPiSmoke(t *testing.T) {
+	dir := t.TempDir()
+	release := filepath.Join(dir, "versions/release")
+	runtimeBin := filepath.Join(dir, "runtime/bin")
+	for _, path := range []string{filepath.Join(release, "bin/pi"), filepath.Join(release, ".complete"), filepath.Join(runtimeBin, "node")} {
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entry := filepath.Join(release, "bin/pi")
+	cache := filepath.Join(dir, "cache/pi-smoke.json")
+	runs, healthy := 0, true
+	smoke := func(string, string) bool { runs++; return healthy }
+	check := func(want bool, wantRuns int) {
+		t.Helper()
+		if got := cachedPiSmoke(cache, entry, piTargetVersion, runtimeBin, smoke); got != want || runs != wantRuns {
+			t.Fatalf("cachedPiSmoke = %v after %d runs, want %v after %d", got, runs, want, wantRuns)
+		}
+	}
+	check(true, 1)
+	check(true, 1)
+	// Another runtime invalidates the record.
+	if err := os.WriteFile(filepath.Join(runtimeBin, "node"), []byte("newer"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	check(true, 2)
+	check(true, 2)
+	// An expired record runs the test again.
+	var record piSmokeRecord
+	data, _ := os.ReadFile(cache)
+	if err := json.Unmarshal(data, &record); err != nil {
+		t.Fatal(err)
+	}
+	record.VerifiedAt = record.VerifiedAt.Add(-piSmokeCacheAge)
+	if err := writePiSmokeRecord(cache, record); err != nil {
+		t.Fatal(err)
+	}
+	check(true, 3)
+	// Failures are not cached and drop an older success.
+	if err := os.WriteFile(filepath.Join(release, ".complete"), []byte("rebuilt"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	healthy = false
+	check(false, 4)
+	check(false, 5)
+	if _, err := os.Stat(cache); !os.IsNotExist(err) {
+		t.Fatalf("failed smoke left a cache record: %v", err)
+	}
+	healthy = true
+	check(true, 6)
+	// A missing launcher is never reported from the cache.
+	if err := os.Remove(entry); err != nil {
+		t.Fatal(err)
+	}
+	healthy = false
+	check(false, 7)
+	// Without a cache location every read runs the test.
+	healthy = true
+	if err := os.WriteFile(entry, []byte("x"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cache = ""
+	check(true, 8)
+	check(true, 9)
+}

@@ -216,7 +216,7 @@ func doctor() any {
 		"missing_packages": missingPackages(),
 		"tools":            installedTools(),
 		"environment":      environmentHealth(),
-		"pi":               piStatus(),
+		"pi":               piCheck(),
 		"playwright":       playwrightStatus(),
 	}
 }
